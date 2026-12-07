@@ -7,7 +7,7 @@ https://cinny.in
 Please see LICENSE file in root of repository for full details.
 */
 
-import React, { useCallback } from 'react';
+import React, { ReactNode, useCallback } from 'react';
 import { Box, Text, Switch, Button, color, Spinner } from 'folds';
 import { postPushersSet } from 'neurone/lib/api/matrix/client/v3/pushers';
 import { PusherData } from 'neurone/lib/api/types';
@@ -101,7 +101,13 @@ function EmailNotification() {
   );
 }
 
-export function SystemNotification() {
+export function SystemNotification({
+  webPush,
+  emailRefresh,
+}: {
+  webPush?: ReactNode;
+  emailRefresh: number;
+}) {
   const notifPermission = usePermissionState('notifications', getNotificationState());
   const [showNotifications, setShowNotifications] = useSetting('showNotifications');
   const [isNotificationSounds, setIsNotificationSounds] = useSetting('isNotificationSounds');
@@ -113,6 +119,11 @@ export function SystemNotification() {
   return (
     <Box direction="Column" gap="100">
       <Text size="L400">System</Text>
+      {webPush && (
+        <SequenceCard className={SequenceCardStyle} variant="SurfaceVariant" direction="Column">
+          {webPush}
+        </SequenceCard>
+      )}
       <SequenceCard
         className={SequenceCardStyle}
         variant="SurfaceVariant"
@@ -165,7 +176,7 @@ export function SystemNotification() {
         direction="Column"
         gap="400"
       >
-        <EmailNotification />
+        <EmailNotification key={emailRefresh} />
       </SequenceCard>
     </Box>
   );
