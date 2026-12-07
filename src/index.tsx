@@ -39,7 +39,7 @@ if ('serviceWorker' in navigator) {
       ? `${trimTrailingSlash(import.meta.env.BASE_URL)}/sw.js`
       : `/dev-sw.js?dev-sw`;
 
-  navigator.serviceWorker.register(swUrl);
+  navigator.serviceWorker.register(swUrl, import.meta.env.DEV ? { type: 'module' } : undefined);
 }
 
 const mountApp = () => {

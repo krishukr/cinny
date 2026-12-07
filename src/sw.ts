@@ -9,7 +9,8 @@ Please see LICENSE file in root of repository for full details.
 
 /// <reference lib="WebWorker" />
 
-export type {};
+import { getWebPushNotification, WEB_PUSH_NOTIFICATION } from './push/webPush';
+
 declare const self: ServiceWorkerGlobalScope;
 
 type SessionInfo = {
@@ -116,5 +117,41 @@ self.addEventListener('fetch', (event: FetchEvent) => {
       }
       return fetch(event.request);
     })
+  );
+});
+
+self.addEventListener('push', (event: PushEvent) => {
+  let payload: unknown;
+  try {
+    payload = event.data?.json();
+  } catch {
+    // Still show a generic notification for malformed payloads.
+  }
+  const { title, body } = getWebPushNotification(payload);
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      ...(body ? { body } : {}),
+      icon: new URL('public/android/android-chrome-192x192.png', self.registration.scope).href,
+      data: { type: WEB_PUSH_NOTIFICATION },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event: NotificationEvent) => {
+  if (event.notification.data?.type !== WEB_PUSH_NOTIFICATION) return;
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      // The gateway does not identify the receiving account yet. Open the account selector
+      // instead of passing the event to an arbitrary signed-in window.
+      const appUrl = self.registration.scope;
+      const windows = await self.clients.matchAll({ type: 'window' });
+      const selector = windows.find((client) => client.url === appUrl);
+      if (selector) {
+        await selector.focus();
+        return;
+      }
+      await self.clients.openWindow(appUrl);
+    })()
   );
 });

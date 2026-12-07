@@ -8,6 +8,7 @@ Please see LICENSE file in root of repository for full details.
 */
 
 import { createContext, useContext } from 'react';
+import type { WebPushConfig } from '../../push/webPush';
 
 export type HashRouterConfig = {
   enabled?: boolean;
@@ -18,6 +19,7 @@ export type ClientConfig = {
   defaultHomeserver?: number;
   homeserverList?: string[];
   allowCustomHomeservers?: boolean;
+  pushNotificationDetails?: WebPushConfig;
 
   featuredCommunities?: {
     openAsDefault?: boolean;
