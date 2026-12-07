@@ -29,9 +29,14 @@ import { deleteClientCryptoStorage } from '../../../client/crypto';
 import { useSession } from '../../hooks/useSessions';
 import { clearUserLocalStorage } from '../../../client/localStorage';
 import { removeSession } from '../../../client/sessions';
+import { useClientConfig } from '../../hooks/useClientConfig';
+import { getAuthJSONRequest } from '../../../client/request';
+import { cleanupWebPushBeforeLogout } from '../../../client/webPushLifecycle';
+import { parseWebPushConfig } from '../../../push/webPush';
 
 export function ClientRootOptions({ ct }: { ct?: ClientContext }) {
   const session = useSession();
+  const { pushNotificationDetails } = useClientConfig();
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
 
   const handleToggle: MouseEventHandler<HTMLButtonElement> = (evt) => {
@@ -58,6 +63,11 @@ export function ClientRootOptions({ ct }: { ct?: ClientContext }) {
       return;
     }
 
+    await cleanupWebPushBeforeLogout(
+      getAuthJSONRequest(session.baseUrl, session.accessToken),
+      session,
+      parseWebPushConfig(pushNotificationDetails)
+    );
     await deleteClientCryptoStorage(session);
     await deleteClientStorage(session);
     clearUserLocalStorage(session.userId);

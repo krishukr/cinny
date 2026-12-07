@@ -22,6 +22,11 @@ import { getInboxInvitesPath, getInboxNotificationsPath } from '../pathUtils';
 import InviteSound from '../../../../public/sound/invite.ogg';
 import NotificationSound from '../../../../public/sound/notification.ogg';
 import { useSound } from '../../hooks/useSound';
+import { useClientConfig } from '../../hooks/useClientConfig';
+import { useSession } from '../../hooks/useSessions';
+import { supportsWebPush, useWebPushStatus } from '../../hooks/useWebPush';
+import { getLegacyWebPush } from '../../../client/legacyWebPush';
+import { parseWebPushConfig } from '../../../push/webPush';
 
 function SystemEmojiFeature() {
   const [twitterEmoji] = useSetting('twitterEmoji');
@@ -180,6 +185,13 @@ function MessageNotifications() {
 }
 
 export function ClientNonUIFeatures() {
+  const session = useSession();
+  const { pushNotificationDetails } = useClientConfig();
+  useWebPushStatus(
+    parseWebPushConfig(pushNotificationDetails),
+    supportsWebPush() && !!getLegacyWebPush(session)
+  );
+
   return (
     <>
       <SystemEmojiFeature />

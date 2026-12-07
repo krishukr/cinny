@@ -24,15 +24,21 @@ import { AutoDiscovery } from './AutoDiscovery';
 import { ClientRootOptions } from './ClientRootOptions';
 import { FlickerText } from '../../styles/Animations.css';
 import { useSession } from '../../hooks/useSessions';
+import { useClientConfig } from '../../hooks/useClientConfig';
+import { parseWebPushConfig } from '../../../push/webPush';
 
 type ClientRootProps = {
   children: ReactNode;
 };
 export function ClientRoot({ children }: ClientRootProps) {
   const session = useSession();
+  const { pushNotificationDetails } = useClientConfig();
 
   const [initState, initialize] = useAsyncCallback<InitializeClientResult, Error, []>(
-    useCallback(() => initializeClient(session), [session])
+    useCallback(
+      () => initializeClient(session, parseWebPushConfig(pushNotificationDetails)),
+      [session, pushNotificationDetails]
+    )
   );
 
   useEffect(() => {

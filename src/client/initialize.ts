@@ -55,12 +55,17 @@ import { CallSessions } from './call';
 import { randomStr } from '../app/utils/common';
 import { ReadMarker } from './ReadMarker';
 import { MemberCache } from './MemberCache';
+import { cleanupWebPushBeforeLogout } from './webPushLifecycle';
+import type { WebPushConfig } from '../push/webPush';
 
 export type InitializeClientResult = {
   ct: ClientContext;
   dispose: () => void;
 };
-export const initializeClient = async (session: Session): Promise<InitializeClientResult> => {
+export const initializeClient = async (
+  session: Session,
+  webPushConfig?: WebPushConfig
+): Promise<InitializeClientResult> => {
   const disposer = new Disposer();
   const publisherKey = randomStr();
 
@@ -196,7 +201,10 @@ export const initializeClient = async (session: Session): Promise<InitializeClie
     firstSync,
     requestAuthJSON,
     getTxnId,
-    logout: () => logoutManager.logout(),
+    logout: async () => {
+      await cleanupWebPushBeforeLogout(requestAuthJSON, session, webPushConfig);
+      await logoutManager.logout();
+    },
     clearCacheAndReload,
   };
 

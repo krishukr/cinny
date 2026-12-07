@@ -18,6 +18,7 @@ import {
   Sessions,
 } from '../../client/sessions';
 import { getLocalStorageItem, setLocalStorageItem } from '../../client/localStorage';
+import { rememberLegacyWebPush } from '../../client/legacyWebPush';
 
 const baseSessionsAtom = atomWithLocalStorage<Sessions>(
   CLIENT_SESSIONS_STORE_KEY,
@@ -30,6 +31,7 @@ const baseSessionsAtom = atomWithLocalStorage<Sessions>(
     // So we need these migration code.
     const fallbackSession = getFallbackSession();
     if (fallbackSession) {
+      rememberLegacyWebPush(fallbackSession);
       sessions.push(fallbackSession);
       setLocalStorageItem(key, sessions);
       removeFallbackSession();

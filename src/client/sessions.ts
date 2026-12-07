@@ -8,6 +8,8 @@ Please see LICENSE file in root of repository for full details.
 */
 
 import { getLocalStorageItem, setLocalStorageItem } from './localStorage';
+import { clearLegacyWebPush } from './legacyWebPush';
+import { saveWebPushBindings } from './webPushLifecycle';
 
 export const CLIENT_SESSIONS_STORE_KEY = 'client-sessions';
 
@@ -114,6 +116,8 @@ export const removeSession = (session: Session): void => {
   const newSessions = sessions.filter((s) => s.userId !== session.userId);
 
   setLocalStorageItem(CLIENT_SESSIONS_STORE_KEY, newSessions);
+  clearLegacyWebPush(session);
+  saveWebPushBindings(session, []);
 
   setLastActiveUserId(undefined);
 };
