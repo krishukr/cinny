@@ -151,6 +151,7 @@ export type ClientContext = {
 
   sync: SyncContext;
   firstSync: ObservableValue<boolean>;
+  notificationsReadThrough: ObservableValue<number | undefined>;
   requestAuthJSON: MatrixRequest;
   getTxnId: GetTxnId;
   logout: () => Promise<void>;

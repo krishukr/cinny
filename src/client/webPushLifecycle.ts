@@ -34,13 +34,17 @@ export const withWebPushLock = <T>(action: () => Promise<T>, signal?: AbortSigna
     ? navigator.locks.request(`cinny-web-push:${browserScope()}`, { signal }, action)
     : action();
 
-export async function getWebPushManager(): Promise<PushManager> {
+export async function getWebPushRegistration(): Promise<ServiceWorkerRegistration> {
   const scope = browserScope();
   const registration = await navigator.serviceWorker?.getRegistration(scope);
   if (!registration?.active || registration.scope !== scope) {
     throw new Error('Background notifications are not ready. Reload Cinny and try again.');
   }
-  return registration.pushManager;
+  return registration;
+}
+
+export async function getWebPushManager(): Promise<PushManager> {
+  return (await getWebPushRegistration()).pushManager;
 }
 
 export async function listPushers(request: MatrixRequest) {

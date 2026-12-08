@@ -13,7 +13,8 @@ import { saveWebPushBindings } from './webPushLifecycle';
 
 export const CLIENT_SESSIONS_STORE_KEY = 'client-sessions';
 
-const LAST_ACTIVE_USERID = 'last-active-userId';
+export const LAST_ACTIVE_USERID = 'last-active-userId';
+export const LAST_ACTIVE_USER_CHANGED = 'cinny-last-active-user-changed';
 
 export type Session = {
   baseUrl: string;
@@ -95,13 +96,15 @@ export const getSessionStoreName = (session: Session): SessionStoreName => {
   };
 };
 
-export const setLastActiveUserId = (userId: string | undefined) => {
-  setLocalStorageItem(LAST_ACTIVE_USERID, userId);
-};
-
 export const getLastActiveUserId = (): string | undefined => {
   const userId = getLocalStorageItem<string | undefined>(LAST_ACTIVE_USERID, undefined);
   return userId;
+};
+
+export const setLastActiveUserId = (userId: string | undefined) => {
+  if (getLastActiveUserId() === userId) return;
+  setLocalStorageItem(LAST_ACTIVE_USERID, userId);
+  window.dispatchEvent(new Event(LAST_ACTIVE_USER_CHANGED));
 };
 
 export const userHasSession = (userId: string): boolean => {
@@ -119,5 +122,5 @@ export const removeSession = (session: Session): void => {
   clearLegacyWebPush(session);
   saveWebPushBindings(session, []);
 
-  setLastActiveUserId(undefined);
+  if (getLastActiveUserId() === session.userId) setLastActiveUserId(undefined);
 };

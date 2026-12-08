@@ -21,6 +21,7 @@ import {
   readPushPayloadRoute,
   toPushClickTarget,
 } from '../src/push/clickRoute.ts';
+import { showForegroundNotification } from '../src/push/foregroundNotification.ts';
 
 const alice = '@alice:example.org';
 const bob = '@bob:example.org';
@@ -286,7 +287,10 @@ test('built worker sends previews to the notification UI, not to click data', as
   const events = new Map();
   const shown = [];
   const opened = [];
-  const windows = [{ url: `${scope}home/`, focus: () => assert.fail('wrong account tab') }];
+  const windows = [
+    { url: `${scope}home/`, focused: true, focus: () => assert.fail('wrong account tab') },
+  ];
+  let windowChecks = 0;
   globalThis.self = {
     addEventListener: (type, listener) => events.set(type, listener),
     registration: {
@@ -294,7 +298,10 @@ test('built worker sends previews to the notification UI, not to click data', as
       showNotification: async (...args) => shown.push(args),
     },
     clients: {
-      matchAll: async () => windows,
+      matchAll: async () => {
+        windowChecks += 1;
+        return windows;
+      },
       openWindow: async (url) => opened.push(url),
     },
   };
@@ -336,6 +343,7 @@ test('built worker sends previews to the notification UI, not to click data', as
       waitUntil,
     });
     await pending;
+    assert.equal(windowChecks, 0, 'push delivery must not depend on focused pages');
     assert.deepEqual(shown[1], [
       'Alice in General',
       {
@@ -407,11 +415,15 @@ test('built worker sends previews to the notification UI, not to click data', as
       waitUntil,
     });
     await pending;
+    assert.equal(windowChecks, 2, 'without coordination support, show the push without probing');
     const [encryptedTitle, encryptedOptions] = shown[2];
     assert.equal(encryptedTitle, 'New encrypted Cinny message');
     assert.equal(encryptedOptions.body, undefined);
-    assert.deepEqual(encryptedOptions.data, {
+    const { displayedAt, ...clickData } = encryptedOptions.data;
+    assert.ok(displayedAt > 0);
+    assert.deepEqual(clickData, {
       type: WEB_PUSH_NOTIFICATION,
+      kind: 'message',
       ...toPushClickTarget(eventRoute),
     });
     events.get('notificationclick')({
@@ -438,6 +450,8 @@ test('built worker serializes same-event updates without merging distinct previe
   const locks = new Map();
   const shown = [];
   const opened = [];
+  let handlingClick = false;
+  let deliveryWindowChecks = 0;
   const charlie = '@charlie:example.org';
   const listeners = {
     addEventListener: (name, callback) => events.set(name, callback),
@@ -455,20 +469,24 @@ test('built worker serializes same-event updates without merging distinct previe
     },
     registration: {
       scope,
-      getNotifications: async ({ tag }) => (active.has(tag) ? [active.get(tag)] : []),
+      getNotifications: async ({ tag } = {}) =>
+        tag ? (active.has(tag) ? [active.get(tag)] : []) : [...active.values()],
       showNotification: async (title, options) => {
         await new Promise((resolve) => setImmediate(resolve));
         shown.push({ title, ...options });
-        if (options.tag) active.set(options.tag, options);
+        if (options.tag) active.set(options.tag, { title, ...options });
       },
     },
     clients: {
-      matchAll: async () => [
-        {
-          url: `${scope}home/`,
-          postMessage: () => assert.fail('grouped click must not pick a tab'),
-        },
-      ],
+      matchAll: async () => {
+        if (!handlingClick) deliveryWindowChecks += 1;
+        return [
+          {
+            url: `${scope}home/`,
+            postMessage: () => assert.fail('grouped click must not pick a tab'),
+          },
+        ];
+      },
       openWindow: async (url) => opened.push(url),
     },
   };
@@ -518,6 +536,7 @@ test('built worker serializes same-event updates without merging distinct previe
     assert.equal(shown.at(-1).tag, undefined);
     assert.equal(active.size, 4);
 
+    handlingClick = true;
     await new Promise((resolve) => {
       events.get('notificationclick')({
         notification: {
@@ -529,15 +548,80 @@ test('built worker serializes same-event updates without merging distinct previe
         waitUntil: (promise) => resolve(promise),
       });
     });
+    handlingClick = false;
     assert.deepEqual(opened, [scope]); // No IndexedDB in Node: fall back rather than auto-pick.
     await push(bob);
     assert.equal(active.get(first.tag).silent, undefined);
     assert.deepEqual(active.get(first.tag).data.recipients, [bob]);
 
+    const pageEvent = '$page-first';
+    const pageRoute = { ...eventRoute, eventId: pageEvent };
+    const pageShow = () =>
+      showForegroundNotification(
+        listeners.registration,
+        listeners.navigator.locks,
+        pageRoute,
+        { title: 'Page preview', body: 'Room message' },
+        () => true
+      );
+    assert.equal(await pageShow(), 'shown');
+    const original = shown.at(-1);
+    const beforePush = shown.length;
+    await push(alice, { event_id: pageEvent, content: { body: 'different push preview' } });
+    assert.equal(shown.length, beforePush + 1, 'even a duplicate push calls showNotification');
+    assert.equal(shown.at(-1).title, 'Page preview');
+    assert.equal(shown.at(-1).silent, true);
+    assert.equal(shown.at(-1).tag, original.tag);
+    assert.equal(
+      await pageShow(),
+      'duplicate',
+      'the page does not replay the already visible alert'
+    );
+    const backgroundEvent = '$worker-first';
+    await push(alice, { event_id: backgroundEvent });
+    assert.equal(shown.at(-1).body, 'Hello');
+    assert.equal(shown.at(-1).silent, undefined);
+    assert.equal(
+      await showForegroundNotification(
+        listeners.registration,
+        listeners.navigator.locks,
+        { ...pageRoute, eventId: backgroundEvent },
+        { title: 'Late page preview' },
+        () => true
+      ),
+      'duplicate',
+      'a late page must not replace the background alert'
+    );
+
+    const concurrentEvent = '$concurrent-page-and-worker';
+    await Promise.all([
+      showForegroundNotification(
+        listeners.registration,
+        listeners.navigator.locks,
+        { ...pageRoute, eventId: concurrentEvent },
+        { title: 'Page preview' },
+        () => true
+      ),
+      push(alice, { event_id: concurrentEvent }),
+    ]);
+    assert.equal([...active.values()].filter((n) => n.data.eventId === concurrentEvent).length, 1);
+    assert.equal(
+      await showForegroundNotification(
+        listeners.registration,
+        listeners.navigator.locks,
+        { ...pageRoute, eventId: concurrentEvent, recipient: bob },
+        { title: 'Bob preview' },
+        () => true
+      ),
+      'shown',
+      'a different account must not be suppressed'
+    );
+
     listeners.navigator.locks.request = () => Promise.reject(new Error('Lock unavailable'));
     await push(alice);
     assert.equal(shown.at(-1).tag, undefined);
     assert.deepEqual(shown.at(-1).data.recipients, [alice]);
+    assert.equal(deliveryWindowChecks, 0, 'push delivery must not probe or wait for a page');
   } finally {
     delete globalThis.self;
   }

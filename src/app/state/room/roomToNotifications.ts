@@ -20,12 +20,28 @@ export type Notifications = UnreadNotificationCounts & {
 export type RoomToNotifications = Map<string, Notifications>;
 
 export const roomToNotificationsAtom = atom<RoomToNotifications>(new Map());
+export const roomNotificationOwnerAtom = atom<string | undefined>(undefined);
+
+const publishRoomNotificationsAtom = atom(
+  null,
+  (
+    _get,
+    set,
+    notificationsAtom: typeof roomToNotificationsAtom,
+    userId: string,
+    value: RoomToNotifications
+  ) => {
+    set(notificationsAtom, value);
+    set(roomNotificationOwnerAtom, userId);
+  }
+);
 
 export const useBindRoomToNotificationsAtom = (
   ct: ClientContext,
   notificationsAtom: typeof roomToNotificationsAtom
 ) => {
-  const setNotificationAtom = useSetAtom(notificationsAtom);
+  const publishRoomNotifications = useSetAtom(publishRoomNotificationsAtom);
+  const { userId } = ct.session;
   const roomsNotificationPreferences = useRoomsNotificationPreferencesContext();
   const notifications = useObservableValue(ct.notifications);
   const threadNotifications = useObservableValue(ct.threadNotifications);
@@ -60,11 +76,13 @@ export const useBindRoomToNotificationsAtom = (
       roomToNotifications.set(roomId, n);
     });
 
-    setNotificationAtom(roomToNotifications);
+    publishRoomNotifications(notificationsAtom, userId, roomToNotifications);
   }, [
     notifications,
     threadNotifications,
-    setNotificationAtom,
+    publishRoomNotifications,
+    notificationsAtom,
+    userId,
     roomsNotificationPreferences,
     spaceRooms,
   ]);

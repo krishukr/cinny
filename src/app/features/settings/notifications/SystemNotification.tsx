@@ -140,7 +140,10 @@ export function SystemNotification({
                   : 'Desktop notifications are unavailable in this browser.'}
               </Text>
             ) : (
-              <span>Show notifications while Cinny is open.</span>
+              <span>
+                Show notifications from Cinny while it’s open. When you switch away, Background
+                Notifications can still alert you.
+              </span>
             )
           }
           after={
@@ -166,7 +169,7 @@ export function SystemNotification({
       >
         <SettingTile
           title="Notification Sound"
-          description="Play a sound for new notifications."
+          description="Play a sound for notifications from the open Cinny page. Your system controls background notification sounds."
           after={<Switch value={isNotificationSounds} onChange={setIsNotificationSounds} />}
         />
       </SequenceCard>

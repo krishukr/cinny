@@ -87,6 +87,9 @@ export function useWebPushStatus(config: WebPushConfig | undefined, enabled: boo
         const pushers = await listPushers(ct.requestAuthJSON);
         const subscriptionJSON = subscription.toJSON();
         const registered = pushers.find((pusher) => isWebPusher(pusher, config, subscriptionJSON));
+        const data = registered?.data;
+        const endpointMatches =
+          !!data && 'endpoint' in data && data.endpoint === subscriptionJSON.endpoint;
         const appKey = subscription.options.applicationServerKey;
         const usable =
           !expired(subscription) &&
@@ -96,6 +99,7 @@ export function useWebPushStatus(config: WebPushConfig | undefined, enabled: boo
         if (registered) {
           const update =
             usable &&
+            endpointMatches &&
             updateWebPusherRecipient(config, registered, subscriptionJSON, session.userId);
           if (update) {
             // Routing enrichment is best effort: a working subscription stays enabled.
@@ -110,7 +114,7 @@ export function useWebPushStatus(config: WebPushConfig | undefined, enabled: boo
           );
           saveWebPushBindings(session, live);
           clearLegacyWebPush(session);
-          return browserPushStatus(current, live, usable);
+          return browserPushStatus(current, live, usable && endpointMatches);
         }
         if (
           usable &&

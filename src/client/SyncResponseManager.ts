@@ -27,7 +27,7 @@ import { syncLatestEvent } from './syncLatestEvent';
 import { SyncValue } from './sync';
 
 export type SyncResponseManagerCallbacks = {
-  onWriteComplete: () => void;
+  onWriteComplete: (receivedAt: number) => void;
   onSyncToken: (token: string) => void;
   onVerificationRequest: (verificationFlow: OutboundVerification | InboundVerification) => void;
   onToDeviceEvents: (toDeviceEvents: ProcessedToDeviceEvent[]) => void;
@@ -78,7 +78,7 @@ export class SyncResponseManager implements Disposable {
     const receivedAt = Date.now();
     await this.beforeWrite(response);
     await writeSync(this.ct, response, receivedAt);
-    await this.afterWrite(response.next_batch);
+    await this.afterWrite(response.next_batch, receivedAt);
   }
 
   private async beforeWrite(data: GetSyncOK) {
@@ -108,8 +108,8 @@ export class SyncResponseManager implements Disposable {
     await this.ct.machine.outgoingRequests.processAll();
   }
 
-  private async afterWrite(nextBatch: string) {
-    this.callbacks.onWriteComplete();
+  private async afterWrite(nextBatch: string, receivedAt: number) {
+    this.callbacks.onWriteComplete(receivedAt);
 
     await this.ct.machine.outgoingRequests.processAll();
 

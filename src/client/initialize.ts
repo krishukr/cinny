@@ -55,7 +55,11 @@ import { CallSessions } from './call';
 import { randomStr } from '../app/utils/common';
 import { ReadMarker } from './ReadMarker';
 import { MemberCache } from './MemberCache';
-import { cleanupWebPushBeforeLogout } from './webPushLifecycle';
+import { cleanupWebPushBeforeLogout, getWebPushRegistration } from './webPushLifecycle';
+import {
+  areNotificationCountsClear,
+  clearReadMessageNotifications,
+} from '../push/notificationCleanup';
 import type { WebPushConfig } from '../push/webPush';
 
 export type InitializeClientResult = {
@@ -125,6 +129,11 @@ export const initializeClient = async (
     () => syncTokenObservable.read
   );
   const firstSync = new ObservableValue(true, publisherKey);
+  const notificationsReadThrough = new ObservableValue<number | undefined>(undefined, publisherKey);
+  const notificationCleanup = new AbortController();
+  const countsAreClear = () =>
+    areNotificationCountsClear(notifications.read, threadNotifications.read);
+  let hadUnreadNotifications = !countsAreClear();
 
   const decryption = new DecryptionManager(machine);
 
@@ -199,6 +208,7 @@ export const initializeClient = async (
       controller: syncController,
     },
     firstSync,
+    notificationsReadThrough,
     requestAuthJSON,
     getTxnId,
     logout: async () => {
@@ -211,8 +221,26 @@ export const initializeClient = async (
   const machineManager = new MachineManager(ct);
 
   const syncResponseManager = new SyncResponseManager(ct, syncTokenObservable, {
-    onWriteComplete: () => {
+    onWriteComplete: (receivedAt) => {
       if (firstSync.read) firstSync.publish(publisherKey, false);
+      // Wait for both raw count stores to be written. The UI omits muted rooms and can
+      // briefly see partial counts while the room and thread collections are updated.
+      const hasUnread = !countsAreClear();
+      if (hadUnreadNotifications && !hasUnread && !notificationCleanup.signal.aborted) {
+        notificationsReadThrough.publish(publisherKey, receivedAt);
+        getWebPushRegistration()
+          .then((registration) =>
+            clearReadMessageNotifications(
+              registration,
+              navigator.locks,
+              session.userId,
+              receivedAt,
+              () => !notificationCleanup.signal.aborted && countsAreClear()
+            )
+          )
+          .catch(() => undefined);
+      }
+      hadUnreadNotifications = hasUnread;
       onWriteComplete();
     },
     onSyncToken,
@@ -221,6 +249,8 @@ export const initializeClient = async (
   });
 
   disposer.collect(
+    () => notificationCleanup.abort(),
+    notificationsReadThrough,
     disconnectStorage,
     closeMachine,
     megolmBackup,

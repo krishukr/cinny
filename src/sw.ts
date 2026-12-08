@@ -20,6 +20,13 @@ import {
   toPushClickTarget,
 } from './push/clickRoute';
 import { savePushClick } from './push/clickStore';
+import {
+  foregroundNotificationTag,
+  isNotificationForEvent,
+  notificationEventLock,
+  NotificationEventRoute,
+} from './push/foregroundNotification';
+import { isMessageNotificationType, receivedByAccounts } from './push/notificationCleanup';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -130,29 +137,83 @@ self.addEventListener('fetch', (event: FetchEvent) => {
   );
 });
 
+function requestClientAnswer(
+  client: WindowClient,
+  message: object,
+  timeout: number
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (accepted: boolean) => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(accepted);
+    };
+    timer = setTimeout(() => finish(false), timeout);
+    port1.onmessage = (event) => finish(event.data === true);
+    try {
+      client.postMessage(message, [port2]);
+    } catch {
+      port2.close();
+      finish(false);
+    }
+  });
+}
+
 async function showWebPush(payload: unknown): Promise<void> {
   const { title, body } = getWebPushNotification(payload);
   const route = readPushPayloadRoute(payload);
   const target = route && toPushClickTarget(route);
   const { registration } = self;
+  const message =
+    !!payload &&
+    typeof payload === 'object' &&
+    'type' in payload &&
+    isMessageNotificationType(payload.type);
+  const data = { type: WEB_PUSH_NOTIFICATION, ...target };
   const options: NotificationOptions = {
     ...(body ? { body } : {}),
     icon: new URL('public/android/android-chrome-192x192.png', registration.scope).href,
-    data: { type: WEB_PUSH_NOTIFICATION, ...target },
+    data:
+      message && target?.roomId && target.eventId
+        ? { ...data, kind: 'message', displayedAt: Date.now() }
+        : data,
   };
   const locks = self.navigator?.locks;
-  if (target?.roomId && target.eventId && locks) {
+  if (target?.roomId && target.eventId && route && locks) {
+    const eventRoute: NotificationEventRoute = {
+      ...route,
+      roomId: target.roomId,
+      eventId: target.eventId,
+    };
     try {
-      // Distinct previews must never replace one another, even for the same event.
+      const pageTag = await foregroundNotificationTag(eventRoute);
+      // Distinct background previews must never replace one another, even for the same event.
       const identity = JSON.stringify([target.roomId, target.eventId, title, body]);
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
       const tag = `${WEB_PUSH_NOTIFICATION}:${Array.from(new Uint8Array(digest), (n) =>
         n.toString(16).padStart(2, '0')
       ).join('')}`;
       await locks.request(
-        `${registration.scope}:${tag}`,
+        notificationEventLock(registration.scope, eventRoute.roomId, eventRoute.eventId),
         { signal: AbortSignal.timeout(1000) },
         async () => {
+          const foreground = (await registration.getNotifications({ tag: pageTag })).find((n) =>
+            isNotificationForEvent(n.data, eventRoute)
+          );
+          if (foreground) {
+            // Display the page's existing alert again on the same tag, without requesting sound.
+            // This satisfies userVisibleOnly even on browsers that require a show per push.
+            await registration.showNotification(foreground.title, {
+              ...options,
+              tag: pageTag,
+              body: foreground.body,
+              silent: true,
+              data: foreground.data,
+            });
+            return;
+          }
           const visible = (await registration.getNotifications({ tag })).find(
             (notification) =>
               notification.tag === tag && notification.data?.type === WEB_PUSH_NOTIFICATION
@@ -167,14 +228,18 @@ async function showWebPush(payload: unknown): Promise<void> {
             return;
           }
           const recipients = [...new Set([...(prior?.recipients ?? []), ...target.recipients])];
-          const count =
-            recipients.length > 1 ? `Received by ${recipients.length} accounts` : undefined;
+          const count = recipients.length > 1 ? receivedByAccounts(recipients.length) : undefined;
+          const cleanable = message && (!visible || visible.data?.kind === 'message');
           await registration.showNotification(title, {
             ...options,
             tag,
             ...(visible && { silent: true }),
             ...(count && { body: body ? `${body}\n\n${count}` : count }),
-            data: { type: WEB_PUSH_NOTIFICATION, ...target, recipients },
+            data: {
+              ...data,
+              recipients,
+              ...(cleanable && { kind: 'message', displayedAt: Date.now() }),
+            },
           });
         }
       );
@@ -183,6 +248,7 @@ async function showWebPush(payload: unknown): Promise<void> {
       // Unsupported locking/notification enumeration (or timeout): show this push separately.
     }
   }
+  // Show a visible fallback even when the gateway does not identify an event or recipient.
   await registration.showNotification(title, options);
 }
 
@@ -197,31 +263,16 @@ self.addEventListener('push', (event: PushEvent) => {
 });
 
 function offerPushClick(client: WindowClient, route: PushRoute, probe: boolean): Promise<boolean> {
-  return new Promise((resolve) => {
-    const { port1, port2 } = new MessageChannel();
-    let timer: ReturnType<typeof setTimeout>;
-    const finish = (accepted: boolean) => {
-      clearTimeout(timer);
-      port1.close();
-      resolve(accepted);
-    };
-    timer = setTimeout(() => finish(false), 250);
-    port1.onmessage = (event) => finish(event.data === true);
-    try {
-      // Probe only the account; the room and event go only to the matching window.
-      client.postMessage(
-        {
-          type: PUSH_CLICK_MESSAGE,
-          probe,
-          route: probe ? { v: route.v, recipient: route.recipient } : route,
-        },
-        [port2]
-      );
-    } catch {
-      port2.close();
-      finish(false);
-    }
-  });
+  // Probe only the account; the room and event go only to the matching window.
+  return requestClientAnswer(
+    client,
+    {
+      type: PUSH_CLICK_MESSAGE,
+      probe,
+      route: probe ? { v: route.v, recipient: route.recipient } : route,
+    },
+    250
+  );
 }
 
 async function openPushClick(click: PushClickTarget | undefined): Promise<void> {

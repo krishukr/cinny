@@ -11,21 +11,27 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { useSetting } from '../../state/hooks/settings';
-import { roomToNotificationsAtom } from '../../state/room/roomToNotifications';
+import {
+  roomNotificationOwnerAtom,
+  roomToNotificationsAtom,
+} from '../../state/room/roomToNotifications';
+import { useAppBadge } from '../../hooks/useAppBadge';
 import { notificationPermission, setFavicon, tryNotify } from '../../utils/dom';
 import LogoSVG from '../../../../public/res/svg/cinny.svg';
 import LogoUnreadSVG from '../../../../public/res/svg/cinny-unread.svg';
 import LogoHighlightSVG from '../../../../public/res/svg/cinny-highlight.svg';
 import { getRoomsTotalNotifications } from '../../state/hooks/roomNotifications';
 import { useClient } from '../../hooks/useClient';
-import { getInboxInvitesPath, getInboxNotificationsPath } from '../pathUtils';
+import { getInboxInvitesPath } from '../pathUtils';
 import InviteSound from '../../../../public/sound/invite.ogg';
-import NotificationSound from '../../../../public/sound/notification.ogg';
+import { DesktopMessageNotifications } from './DesktopMessageNotifications';
 import { useSound } from '../../hooks/useSound';
 import { useClientConfig } from '../../hooks/useClientConfig';
 import { useSession } from '../../hooks/useSessions';
 import { supportsWebPush, useWebPushStatus } from '../../hooks/useWebPush';
 import { getLegacyWebPush } from '../../../client/legacyWebPush';
+import { getWebPushBindings } from '../../../client/webPushLifecycle';
+import { usesBackgroundNotifications } from '../../../push/notificationChannel';
 import { parseWebPushConfig } from '../../../push/webPush';
 
 function SystemEmojiFeature() {
@@ -52,32 +58,38 @@ function PageZoomFeature() {
   return null;
 }
 
-function FaviconUpdater() {
+function NotificationIndicators() {
+  const { userId } = useSession();
+  const noticeOwner = useAtomValue(roomNotificationOwnerAtom);
   const roomToNotifications = useAtomValue(roomToNotificationsAtom);
-
-  const notificaitonCount = useMemo(() => {
-    const total = getRoomsTotalNotifications(roomToNotifications);
-    return total;
-  }, [roomToNotifications]);
+  const { count, highlight } = useMemo(
+    () => getRoomsTotalNotifications(roomToNotifications),
+    [roomToNotifications]
+  );
+  const ready = noticeOwner === userId;
+  useAppBadge(userId, ready ? count : undefined);
 
   useEffect(() => {
-    if (notificaitonCount.count > 0) {
-      setFavicon(notificaitonCount.highlight ? LogoHighlightSVG : LogoUnreadSVG);
+    if (ready && count > 0) {
+      setFavicon(highlight ? LogoHighlightSVG : LogoUnreadSVG);
     } else {
       setFavicon(LogoSVG);
     }
-  }, [notificaitonCount]);
+  }, [count, highlight, ready]);
 
   return null;
 }
 
-function InviteNotifications() {
+type PageNotificationsProps = { backgroundOwnsDelivery: boolean };
+
+function InviteNotifications({ backgroundOwnsDelivery }: PageNotificationsProps) {
   const ct = useClient();
   const navigate = useNavigate();
 
   const { play } = useSound(InviteSound);
 
   const prevInviteCount = useRef(ct.rooms.invite.read.length);
+  const shown = useRef<Notification>();
 
   const [showNotifications] = useSetting('showNotifications');
   const [notificationSound] = useSetting('isNotificationSounds');
@@ -89,21 +101,27 @@ function InviteNotifications() {
         badge: LogoSVG,
         body: `You have ${count} new invitation request.`,
         silent: true,
+        tag: `cinny-invites:${ct.session.userId}`,
       });
+      shown.current?.close();
+      shown.current = noti;
 
       noti.onclick = () => {
         if (!window.closed) navigate(getInboxInvitesPath());
         noti.close();
       };
     },
-    [navigate]
+    [ct.session.userId, navigate]
   );
+
+  useEffect(() => () => shown.current?.close(), []);
 
   useEffect(() => {
     const handleInvite = (invites: string[]) => {
       const prevCount = prevInviteCount.current;
 
-      if (invites.length > prevCount) {
+      prevInviteCount.current = invites.length;
+      if (!backgroundOwnsDelivery && invites.length > prevCount) {
         if (showNotifications && notificationPermission('granted')) {
           tryNotify(() => notify(invites.length - prevCount));
         }
@@ -112,74 +130,11 @@ function InviteNotifications() {
           play();
         }
       }
-
-      prevInviteCount.current = invites.length;
     };
     const unsub = ct.rooms.invite.subscribe(handleInvite);
 
     return unsub;
-  }, [ct, showNotifications, notificationSound, notify, play]);
-
-  return null;
-}
-
-function MessageNotifications() {
-  const ct = useClient();
-  const navigate = useNavigate();
-  const notifRef = useRef<Notification>();
-
-  const { play } = useSound(NotificationSound);
-
-  const roomToNotifications = useAtomValue(roomToNotificationsAtom);
-
-  const notifications = useMemo(
-    () => getRoomsTotalNotifications(roomToNotifications),
-    [roomToNotifications]
-  );
-
-  const prevNotificationCount = useRef(notifications.count);
-
-  const [showNotifications] = useSetting('showNotifications');
-  const [notificationSound] = useSetting('isNotificationSounds');
-
-  const notify = useCallback(
-    (total: number) => {
-      const noti = new window.Notification(total === 1 ? 'New message' : `${total} new messages`, {
-        icon: LogoSVG,
-        badge: LogoSVG,
-        body: 'You have unread notifications in Cinny.',
-        silent: true,
-        tag: 'cinny-messages',
-      });
-
-      noti.onclick = () => {
-        if (!window.closed) navigate(getInboxNotificationsPath());
-        noti.close();
-        notifRef.current = undefined;
-      };
-
-      notifRef.current?.close();
-      notifRef.current = noti;
-    },
-    [navigate]
-  );
-
-  useEffect(() => {
-    const previousCount = prevNotificationCount.current;
-    if (document.hasFocus()) return;
-
-    if (notifications.count > previousCount) {
-      if (notificationSound) {
-        play();
-      }
-
-      if (showNotifications && notificationPermission('granted')) {
-        tryNotify(() => notify(notifications.count));
-      }
-    }
-
-    prevNotificationCount.current = notifications.count;
-  }, [notifications, notificationSound, showNotifications, ct, notify, play]);
+  }, [ct, backgroundOwnsDelivery, showNotifications, notificationSound, notify, play]);
 
   return null;
 }
@@ -188,18 +143,27 @@ export function ClientNonUIFeatures() {
   const session = useSession();
   const { pushNotificationDetails } = useClientConfig();
   const webPushConfig = parseWebPushConfig(pushNotificationDetails);
-  useWebPushStatus(
-    webPushConfig,
-    supportsWebPush() && (!!getLegacyWebPush(session) || webPushConfig?.clickRouting === true)
+  const supportsPush = supportsWebPush();
+  // Also check accounts with routing disabled: routing metadata is not what enables delivery.
+  const { data: pushStatus } = useWebPushStatus(webPushConfig, supportsPush);
+  const backgroundOwnsDelivery = usesBackgroundNotifications(
+    supportsPush && !!webPushConfig && notificationPermission('granted'),
+    pushStatus,
+    !!webPushConfig &&
+      (getWebPushBindings(session).some((pusher) => pusher.app_id === webPushConfig.webPushAppID) ||
+        !!getLegacyWebPush(session))
   );
 
   return (
     <>
       <SystemEmojiFeature />
       <PageZoomFeature />
-      <FaviconUpdater />
-      <InviteNotifications />
-      <MessageNotifications />
+      <NotificationIndicators />
+      <InviteNotifications backgroundOwnsDelivery={backgroundOwnsDelivery} />
+      <DesktopMessageNotifications
+        hasBackgroundPush={backgroundOwnsDelivery}
+        coordinateForeground={webPushConfig?.clickRouting === true}
+      />
     </>
   );
 }
