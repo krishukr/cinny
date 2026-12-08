@@ -22,6 +22,7 @@ import {
   PushRoute,
 } from '../../push/clickRoute';
 import { takePushClick } from '../../push/clickStore';
+import { parseWebPushConfig } from '../../push/webPush';
 import type { Session } from '../../client/sessions';
 import { getHomePath } from '../pages/pathUtils';
 import { sessionUserIdAtom, sessionsAtom } from '../state/sessions';
@@ -33,7 +34,7 @@ export const pendingWebPushClickAtom = atom<{ route: PushRoute; expiresAt: numbe
 
 export function useColdWebPushClick(sessions: readonly Session[]) {
   const { pushNotificationDetails } = useClientConfig();
-  const enabled = pushNotificationDetails?.clickRouting === true;
+  const enabled = parseWebPushConfig(pushNotificationDetails)?.clickRouting === true;
   const store = useStore();
   const navigate = useNavigate();
   const [choice, setChoice] = useState<{ target: PushClickTarget; expiresAt: number }>();
@@ -102,7 +103,7 @@ export function useColdWebPushClick(sessions: readonly Session[]) {
 
 export function useWarmWebPushClick(userId: string | undefined) {
   const { pushNotificationDetails } = useClientConfig();
-  const enabled = pushNotificationDetails?.clickRouting === true;
+  const enabled = parseWebPushConfig(pushNotificationDetails)?.clickRouting === true;
   const store = useStore();
 
   useEffect(() => {

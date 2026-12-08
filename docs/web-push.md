@@ -6,13 +6,13 @@
 
 1. 用 Node 24.13.1 运行 `npm ci`、`npm run build`、`node --test tests/web-push*.test.mjs`。用 HTTPS 部署构建产物；本地开发可使用浏览器认可的 localhost 安全上下文。
 2. 登录账号 A，在 Settings → Notifications → Background Notifications 中启用。浏览器通知权限和 homeserver 注册均成功后，开关才显示启用。
-3. 用另一个账号发送普通消息、贴纸、加密消息和邀请，确认关闭应用后仍有通知。网关提供内容时，普通消息和贴纸显示发送者、房间名及纯文本正文；邀请显示邀请者与房间；加密消息不显示正文。无正文或缺少事件类型时回退到通用提示。默认点击仍打开账号选择页。要在隔离部署测试精确跳转，按下节开启 `clickRouting`。
+3. 用另一个账号发送普通消息、贴纸、加密消息和邀请，确认关闭应用后仍有通知。网关提供内容时，普通消息和贴纸显示发送者、房间名及纯文本正文；邀请显示邀请者与房间；加密消息不显示正文。无正文或缺少事件类型时回退到通用提示。在有有效 Web Push 配置的部署中，点击跳转默认开启；缺少收件账号等必要字段时仍回到账号选择页。
 4. 同一浏览器登录账号 B（先测同 homeserver，再测不同 homeserver），分别启用 A 和 B，确认都能接收。仅关闭 A，验证 B 仍接收。账号的 homeserver pusher 被删除，但浏览器订阅不会被取消。
 5. 若同时开启上游 Desktop Notifications，应用运行时可能收到重复通知；本阶段联调可关闭 Desktop Notifications 以单独验证 Web Push。前后台通知去重尚未实现。
 
 ## 点击通知：从 Web Push payload 定位（账号，房间，消息）
 
-**状态：已实现，默认关闭，待现网验收。** 仅在隔离部署的 `config.json` 中加上 `pushNotificationDetails.clickRouting: true`（保留网关、应用 ID 和 VAPID 公钥）后测试。本开关控制客户端写入 `recipient` 及使用它跳转，无需修改 Sygnal 配置。移除开关恢复选择页行为，但不会删除已写到旧 pusher 的字段。
+**状态：已实现，默认开启，待现网验收。** 有效的 Web Push 配置未填写 `clickRouting` 时也会开启。继续使用现有网关、应用 ID 和 VAPID 公钥，无需修改 Sygnal 配置。测试或回退时可显式设 `pushNotificationDetails.clickRouting: false`，让点击恢复到普通账号选择页，不停止 Web Push，也不会删除已写到旧 pusher 的 `recipient`。
 
 对应关系是 **`(recipient, room_id, event_id)`**，其中 `recipient` 就是收件账号的完整 Matrix 用户 ID（MXID，如 `@alice:example.org`）：账号来自接收推送的 pusher，房间和消息来自触发推送的 Matrix 事件。三者不一定都能取得；只在已确认的范围内导航，不用发送者、当前标签页或最近打开的房间补空缺。
 
@@ -88,7 +88,7 @@ SW 只接受已知版本、格式正确的 `recipient` 和允许的 Matrix 字�
 
 ### 上线前验证门槛
 
-- 在隔离部署开启 `clickRouting`，用现有 Sygnal、测试账号 A/B 和同一浏览器订阅注册，先查各自的 `/pushers` 确认 `recipient` 等于各自的完整 MXID，再用同一房间、同一事件分别触发两份通知。**必要证据是 SW 实收**各自正确的 MXID 及相同 `room_id` / `event_id`；仅见到注册回包或 `/notify` 日志不算透传成功。同/不同 homeserver 各测一次，记录脱敏结果，不记录完整 payload、订阅地址或密钥。若部署的网关丢弃或错误复用 `recipient`，保持选择页回退，不启用精确跳转。
+- 在隔离部署用默认配置联调（无需手动开启 `clickRouting`），用现有 Sygnal、测试账号 A/B 和同一浏览器订阅注册，先查各自的 `/pushers` 确认 `recipient` 等于各自的完整 MXID，再用同一房间、同一事件分别触发两份通知。**必要证据是 SW 实收**各自正确的 MXID 及相同 `room_id` / `event_id`；仅见到注册回包或 `/notify` 日志不算透传成功。同/不同 homeserver 各测一次，记录脱敏结果，不记录完整 payload、订阅地址或密钥。若部署的网关丢弃 `recipient`，点击应回到选择页；如发现透传异常或串号，设 `clickRouting: false` 暂停精确跳转并排查。
 - 验证 A/B 同一事件且预览一致时只显示一条，第二份不响铃；预览不一致时各自显示，划掉后重新投递仍显示新通知。点击合并通知时只列实际已登录收件账号；单收件人 A 的旧通知在退出 A 后绝不进入 B。用无 `recipient` 的老推送、未知版本、无效 JSON、缺房间/事件、计数、邀请、加密和线程回复覆盖降级。覆盖前台/关闭应用、多标签页、启动同步、PWA、hash/子目录，以及不重新授权的原地升级。这些是**待验收项**，不属于下面已通过的基础投递联调。
 
 ## 手动联调记录

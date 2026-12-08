@@ -187,10 +187,10 @@ function MessageNotifications() {
 export function ClientNonUIFeatures() {
   const session = useSession();
   const { pushNotificationDetails } = useClientConfig();
+  const webPushConfig = parseWebPushConfig(pushNotificationDetails);
   useWebPushStatus(
-    parseWebPushConfig(pushNotificationDetails),
-    supportsWebPush() &&
-      (!!getLegacyWebPush(session) || pushNotificationDetails?.clickRouting === true)
+    webPushConfig,
+    supportsWebPush() && (!!getLegacyWebPush(session) || webPushConfig?.clickRouting === true)
   );
 
   return (

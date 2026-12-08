@@ -5,7 +5,8 @@
   "pushNotificationDetails": {
     "pushNotifyUrl": "https://sygnal.krishu.moe/_matrix/push/v1/notify",
     "vapidPublicKey": "BEmh8sUh6i0DwMXubWz1Ub8WbFCVpkIfWTGF663PHYPUFcZ8QrynCXzCSZNFUB8k6uLk8PpWof3RNlUiAJ4Pukk",
-    "webPushAppID": "moe.krishu.cinny.web"
+    "webPushAppID": "moe.krishu.cinny.web",
+    "clickRouting": true
   },
   "featuredCommunities": {
     "openAsDefault": false,

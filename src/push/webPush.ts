@@ -17,6 +17,9 @@ export type WebPushConfig = {
   clickRouting?: boolean;
 };
 
+const resolveClickRouting = (setting: unknown): boolean =>
+  setting === undefined || setting === true;
+
 export function parseWebPushConfig(config: unknown): WebPushConfig | undefined {
   if (typeof config !== 'object' || config === null) return undefined;
   const { pushNotifyUrl, vapidPublicKey, webPushAppID, clickRouting } =
@@ -47,7 +50,7 @@ export function parseWebPushConfig(config: unknown): WebPushConfig | undefined {
       pushNotifyUrl: url.href,
       vapidPublicKey,
       webPushAppID,
-      ...(clickRouting === true && { clickRouting }),
+      clickRouting: resolveClickRouting(clickRouting),
     };
   } catch {
     return undefined;
@@ -118,7 +121,7 @@ export function createWebPusher(
     throw new Error('The browser returned an incomplete push subscription.');
   }
 
-  const route = config.clickRouting && parsePushRoute({ v: 1, recipient });
+  const route = resolveClickRouting(config.clickRouting) && parsePushRoute({ v: 1, recipient });
   const data = {
     url: config.pushNotifyUrl,
     endpoint,
@@ -150,7 +153,7 @@ export function updateWebPusherRecipient(
   subscription: PushSubscriptionJSON,
   recipient: string
 ): PostPushersBody | undefined {
-  const route = config.clickRouting && parsePushRoute({ v: 1, recipient });
+  const route = resolveClickRouting(config.clickRouting) && parsePushRoute({ v: 1, recipient });
   if (!route || registered.kind !== 'http') return undefined;
   const data = asPushObject(registered.data);
   if (data.endpoint !== subscription.endpoint) return undefined;

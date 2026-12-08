@@ -38,7 +38,7 @@ const subscription = {
 };
 
 test('only accepts a complete HTTPS gateway configuration', () => {
-  assert.deepEqual(parseWebPushConfig(config), config);
+  assert.deepEqual(parseWebPushConfig(config), { ...config, clickRouting: true });
   assert.equal(parseWebPushConfig(null), undefined);
   assert.equal(
     parseWebPushConfig({ ...config, pushNotifyUrl: 'http://push.example.org' }),
@@ -65,12 +65,18 @@ test('registers with append so another account can keep its pusher on the same s
   assert.throws(() => createWebPusher(config, { keys: {} }, 'en'), /incomplete/);
 });
 
-test('adds the MXID to just this account pusher when click routing is enabled', () => {
-  assert.equal(createWebPusher(config, subscription, 'en', alice).data.default_payload, undefined);
-  const experimental = { ...config, clickRouting: true };
-  assert.deepEqual(parseWebPushConfig(experimental), experimental);
-  const pusherA = createWebPusher(experimental, subscription, 'en', alice);
-  const pusherB = createWebPusher(experimental, subscription, 'en', bob);
+test('adds each account MXID by default and honors an explicit opt-out', () => {
+  const enabled = { ...config, clickRouting: true };
+  const disabled = { ...config, clickRouting: false };
+  assert.deepEqual(parseWebPushConfig(enabled), enabled);
+  assert.deepEqual(parseWebPushConfig(disabled), disabled);
+  assert.deepEqual(parseWebPushConfig({ ...config, clickRouting: 'invalid' }), disabled);
+  assert.equal(
+    createWebPusher(disabled, subscription, 'en', alice).data.default_payload,
+    undefined
+  );
+  const pusherA = createWebPusher(config, subscription, 'en', alice);
+  const pusherB = createWebPusher(enabled, subscription, 'en', bob);
   assert.equal(pusherA.pushkey, pusherB.pushkey);
   assert.deepEqual(pusherA.data.default_payload, {
     [PUSH_ROUTE_FIELD]: { v: 1, recipient: alice },
@@ -81,8 +87,7 @@ test('adds the MXID to just this account pusher when click routing is enabled', 
 test('enriches an existing pusher in place, once, without losing its settings', () => {
   const existing = createWebPusher(config, subscription, 'en');
   existing.data.default_payload = { custom: 'keep' };
-  const experimental = { ...config, clickRouting: true };
-  const update = updateWebPusherRecipient(experimental, existing, subscription, alice);
+  const update = updateWebPusherRecipient(config, existing, subscription, alice);
   assert.deepEqual(update, {
     ...existing,
     data: {
@@ -90,17 +95,20 @@ test('enriches an existing pusher in place, once, without losing its settings', 
       default_payload: { custom: 'keep', [PUSH_ROUTE_FIELD]: { v: 1, recipient: alice } },
     },
   });
-  assert.equal(updateWebPusherRecipient(experimental, update, subscription, alice), undefined);
+  assert.equal(updateWebPusherRecipient(config, update, subscription, alice), undefined);
   assert.equal(
     updateWebPusherRecipient(
-      experimental,
+      config,
       existing,
       { ...subscription, endpoint: 'https://another.example/' },
       alice
     ),
     undefined
   );
-  assert.equal(updateWebPusherRecipient(config, existing, subscription, alice), undefined);
+  assert.equal(
+    updateWebPusherRecipient({ ...config, clickRouting: false }, existing, subscription, alice),
+    undefined
+  );
 });
 
 test('only routes a valid versioned recipient and a uniquely matched signed-in account', () => {
