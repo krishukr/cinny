@@ -301,7 +301,8 @@ export class Timeline implements TimelineView, Disposable {
           limit: 20,
           filter: this.msgFilter,
         },
-      })
+      }),
+      AbortSignal.timeout(10000)
     );
 
     const [err, result] = await parseMatrixResp<GetContextOK>(resp);

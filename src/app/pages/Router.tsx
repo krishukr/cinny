@@ -69,6 +69,8 @@ import { SearchModalRenderer } from '../features/search';
 import { CallStatusRenderer } from '../features/call-status';
 import { CallEmbedProvider } from '../components/CallEmbedProvider';
 import { AccountSelector, ClientAccountSelector } from './AccountSelector';
+import { WebPushClickNavigation } from './client/WebPushClickNavigation';
+import { trimSlash } from '../utils/common';
 
 export const createRouter = (clientConfig: ClientConfig, screenSize: ScreenSize) => {
   const { hashRouter } = clientConfig;
@@ -92,6 +94,7 @@ export const createRouter = (clientConfig: ClientConfig, screenSize: ScreenSize)
                   <ClientRoomsNotificationPreferences>
                     <ClientBindAtoms />
                     <ClientNonUIFeatures />
+                    <WebPushClickNavigation />
                     <CallEmbedProvider>
                       <ClientLayout
                         nav={
@@ -265,6 +268,14 @@ export const createRouter = (clientConfig: ClientConfig, screenSize: ScreenSize)
   );
 
   if (hashRouter?.enabled) {
+    const url = new URL(window.location.href);
+    const scopePath = new URL(import.meta.env.BASE_URL, url.origin).pathname;
+    if (!url.hash && url.pathname === scopePath) {
+      // A notification opens the physical app entry before the worker knows the hash basename.
+      const basename = trimSlash(hashRouter.basename ?? '');
+      url.hash = basename ? `/${basename}/` : '/';
+      window.history.replaceState(window.history.state, '', url);
+    }
     return createHashRouter(routes, { basename: hashRouter.basename });
   }
   return createBrowserRouter(routes, {

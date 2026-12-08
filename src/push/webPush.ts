@@ -8,16 +8,19 @@ Please see LICENSE file in root of repository for full details.
 */
 
 import type { PostPushersBody } from 'neurone/lib/api/matrix/client/v3/pushers';
+import { parsePushRoute, PUSH_ROUTE_FIELD, readPushPayloadRoute } from './clickRoute.ts';
 
 export type WebPushConfig = {
   pushNotifyUrl: string;
   vapidPublicKey: string;
   webPushAppID: string;
+  clickRouting?: boolean;
 };
 
 export function parseWebPushConfig(config: unknown): WebPushConfig | undefined {
   if (typeof config !== 'object' || config === null) return undefined;
-  const { pushNotifyUrl, vapidPublicKey, webPushAppID } = config as Partial<WebPushConfig>;
+  const { pushNotifyUrl, vapidPublicKey, webPushAppID, clickRouting } =
+    config as Partial<WebPushConfig>;
   if (
     typeof pushNotifyUrl !== 'string' ||
     typeof vapidPublicKey !== 'string' ||
@@ -40,7 +43,12 @@ export function parseWebPushConfig(config: unknown): WebPushConfig | undefined {
     ) {
       return undefined;
     }
-    return { pushNotifyUrl: url.href, vapidPublicKey, webPushAppID };
+    return {
+      pushNotifyUrl: url.href,
+      vapidPublicKey,
+      webPushAppID,
+      ...(clickRouting === true && { clickRouting }),
+    };
   } catch {
     return undefined;
   }
@@ -101,7 +109,8 @@ export function canRestoreLegacyWebPush(
 export function createWebPusher(
   config: WebPushConfig,
   subscription: PushSubscriptionJSON,
-  lang: string
+  lang: string,
+  recipient?: string
 ): PostPushersBody {
   const { endpoint, keys } = subscription;
   const { p256dh, auth } = keys ?? {};
@@ -109,7 +118,14 @@ export function createWebPusher(
     throw new Error('The browser returned an incomplete push subscription.');
   }
 
-  const data = { url: config.pushNotifyUrl, endpoint, auth, events_only: true };
+  const route = config.clickRouting && parsePushRoute({ v: 1, recipient });
+  const data = {
+    url: config.pushNotifyUrl,
+    endpoint,
+    auth,
+    events_only: true,
+    ...(route && { default_payload: { [PUSH_ROUTE_FIELD]: route } }),
+  };
   return {
     kind: 'http',
     app_id: config.webPushAppID,
@@ -121,6 +137,31 @@ export function createWebPusher(
     // A browser subscription can be shared by multiple accounts on the same homeserver.
     append: true,
   };
+}
+
+const asPushObject = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+export function updateWebPusherRecipient(
+  config: WebPushConfig,
+  registered: Omit<PostPushersBody, 'append'>,
+  subscription: PushSubscriptionJSON,
+  recipient: string
+): PostPushersBody | undefined {
+  const route = config.clickRouting && parsePushRoute({ v: 1, recipient });
+  if (!route || registered.kind !== 'http') return undefined;
+  const data = asPushObject(registered.data);
+  if (data.endpoint !== subscription.endpoint) return undefined;
+  const defaultPayload = asPushObject(data.default_payload);
+  if (readPushPayloadRoute(defaultPayload)?.recipient === recipient) return undefined;
+
+  const updatedData = {
+    ...registered.data,
+    default_payload: { ...defaultPayload, [PUSH_ROUTE_FIELD]: route },
+  };
+  return { ...registered, append: true, data: updatedData };
 }
 
 export function isWebPusher(
@@ -136,9 +177,6 @@ export function isWebPusher(
 }
 
 export const WEB_PUSH_NOTIFICATION = 'cinny-web-push';
-
-const asPushObject = (value: unknown): Record<string, unknown> =>
-  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 
 const notificationText = (value: unknown): string | undefined =>
   typeof value === 'string' ? value.trim() || undefined : undefined;

@@ -9,6 +9,7 @@
 
     "jsx": "react",
     "moduleResolution": "bundler",
+    "rewriteRelativeImportExtensions": true,
 
     "sourceMap": true,
     "allowJs": true,

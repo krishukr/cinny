@@ -291,7 +291,8 @@ export class ThreadTimeline implements TimelineView, Disposable {
         searchParams: {
           limit: 0,
         },
-      })
+      }),
+      AbortSignal.timeout(10000)
     );
 
     const [err, result] = await parseMatrixResp<GetContextOK>(resp);

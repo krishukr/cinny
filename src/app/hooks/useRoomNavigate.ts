@@ -42,7 +42,8 @@ export const useRoomNavigate = () => {
   );
 
   const navigateRoom = useCallback(
-    async (roomId: string, eventId?: string, opts?: NavigateOptions) => {
+    async (roomId: string, eventId?: string, opts?: NavigateOptions, signal?: AbortSignal) => {
+      if (signal?.aborted) return;
       const roomIdOrAlias = ct.roomToAlias.read.get(roomId) ?? roomId;
       const openSpaceTimeline =
         developerTools && ct.spaceRooms.read.has(roomId) && spaceSelectedId === roomId;
@@ -59,6 +60,7 @@ export const useRoomNavigate = () => {
           const powerLevelEventObjs = await ct.storage.joinRoomState.read.getMultiple(
             powerEventIds
           );
+          if (signal?.aborted) return;
           parentSpace =
             guessPerfectParent(
               roomId,

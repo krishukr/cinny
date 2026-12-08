@@ -10,6 +10,16 @@ Please see LICENSE file in root of repository for full details.
 /// <reference lib="WebWorker" />
 
 import { getWebPushNotification, WEB_PUSH_NOTIFICATION } from './push/webPush';
+import {
+  getPushClickUrl,
+  parsePushClickTarget,
+  PUSH_CLICK_MESSAGE,
+  PushClickTarget,
+  PushRoute,
+  readPushPayloadRoute,
+  toPushClickTarget,
+} from './push/clickRoute';
+import { savePushClick } from './push/clickStore';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -120,6 +130,62 @@ self.addEventListener('fetch', (event: FetchEvent) => {
   );
 });
 
+async function showWebPush(payload: unknown): Promise<void> {
+  const { title, body } = getWebPushNotification(payload);
+  const route = readPushPayloadRoute(payload);
+  const target = route && toPushClickTarget(route);
+  const { registration } = self;
+  const options: NotificationOptions = {
+    ...(body ? { body } : {}),
+    icon: new URL('public/android/android-chrome-192x192.png', registration.scope).href,
+    data: { type: WEB_PUSH_NOTIFICATION, ...target },
+  };
+  const locks = self.navigator?.locks;
+  if (target?.roomId && target.eventId && locks) {
+    try {
+      // Distinct previews must never replace one another, even for the same event.
+      const identity = JSON.stringify([target.roomId, target.eventId, title, body]);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+      const tag = `${WEB_PUSH_NOTIFICATION}:${Array.from(new Uint8Array(digest), (n) =>
+        n.toString(16).padStart(2, '0')
+      ).join('')}`;
+      await locks.request(
+        `${registration.scope}:${tag}`,
+        { signal: AbortSignal.timeout(1000) },
+        async () => {
+          const visible = (await registration.getNotifications({ tag })).find(
+            (notification) =>
+              notification.tag === tag && notification.data?.type === WEB_PUSH_NOTIFICATION
+          );
+          const prior = parsePushClickTarget(visible?.data);
+          if (
+            visible &&
+            (!prior || prior.roomId !== target.roomId || prior.eventId !== target.eventId)
+          ) {
+            // Leave an unfamiliar notification intact rather than dropping its recipients.
+            await registration.showNotification(title, options);
+            return;
+          }
+          const recipients = [...new Set([...(prior?.recipients ?? []), ...target.recipients])];
+          const count =
+            recipients.length > 1 ? `Received by ${recipients.length} accounts` : undefined;
+          await registration.showNotification(title, {
+            ...options,
+            tag,
+            ...(visible && { silent: true }),
+            ...(count && { body: body ? `${body}\n\n${count}` : count }),
+            data: { type: WEB_PUSH_NOTIFICATION, ...target, recipients },
+          });
+        }
+      );
+      return;
+    } catch {
+      // Unsupported locking/notification enumeration (or timeout): show this push separately.
+    }
+  }
+  await registration.showNotification(title, options);
+}
+
 self.addEventListener('push', (event: PushEvent) => {
   let payload: unknown;
   try {
@@ -127,31 +193,68 @@ self.addEventListener('push', (event: PushEvent) => {
   } catch {
     // Still show a generic notification for malformed payloads.
   }
-  const { title, body } = getWebPushNotification(payload);
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      ...(body ? { body } : {}),
-      icon: new URL('public/android/android-chrome-192x192.png', self.registration.scope).href,
-      data: { type: WEB_PUSH_NOTIFICATION },
-    })
-  );
+  event.waitUntil(showWebPush(payload));
 });
 
-self.addEventListener('notificationclick', (event: NotificationEvent) => {
-  if (event.notification.data?.type !== WEB_PUSH_NOTIFICATION) return;
-  event.notification.close();
-  event.waitUntil(
-    (async () => {
-      // The gateway does not identify the receiving account yet. Open the account selector
-      // instead of passing the event to an arbitrary signed-in window.
-      const appUrl = self.registration.scope;
-      const windows = await self.clients.matchAll({ type: 'window' });
-      const selector = windows.find((client) => client.url === appUrl);
-      if (selector) {
-        await selector.focus();
+function offerPushClick(client: WindowClient, route: PushRoute, probe: boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (accepted: boolean) => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(accepted);
+    };
+    timer = setTimeout(() => finish(false), 250);
+    port1.onmessage = (event) => finish(event.data === true);
+    try {
+      // Probe only the account; the room and event go only to the matching window.
+      client.postMessage(
+        {
+          type: PUSH_CLICK_MESSAGE,
+          probe,
+          route: probe ? { v: route.v, recipient: route.recipient } : route,
+        },
+        [port2]
+      );
+    } catch {
+      port2.close();
+      finish(false);
+    }
+  });
+}
+
+async function openPushClick(click: PushClickTarget | undefined): Promise<void> {
+  const { scope } = self.registration;
+  const windows = await self.clients.matchAll({ type: 'window' });
+  if (click) {
+    if (click.recipients.length === 1) {
+      const { roomId, eventId } = click;
+      const route: PushRoute = { v: 1, recipient: click.recipients[0], roomId, eventId };
+      const matches = await Promise.all(
+        windows.map((client) => offerPushClick(client, route, true))
+      );
+      const target = windows.find((_, index) => matches[index]);
+      if (target && (await offerPushClick(target, route, false))) {
+        await target.focus().catch(() => undefined);
         return;
       }
-      await self.clients.openWindow(appUrl);
-    })()
-  );
+    }
+    // With multiple recipients, let the page check its full session list before choosing one.
+    const id = await savePushClick(scope, click);
+    if (id) {
+      const opened = await self.clients.openWindow(getPushClickUrl(scope, id)).catch(() => null);
+      if (opened) return;
+    }
+  }
+  const selector = windows.find((client) => client.url === scope);
+  if (selector) await selector.focus();
+  else await self.clients.openWindow(scope);
+}
+
+self.addEventListener('notificationclick', (event: NotificationEvent) => {
+  const { data } = event.notification;
+  if (data?.type !== WEB_PUSH_NOTIFICATION) return;
+  event.notification.close();
+  event.waitUntil(openPushClick(parsePushClickTarget(data)));
 });

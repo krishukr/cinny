@@ -189,7 +189,8 @@ export function ClientNonUIFeatures() {
   const { pushNotificationDetails } = useClientConfig();
   useWebPushStatus(
     parseWebPushConfig(pushNotificationDetails),
-    supportsWebPush() && !!getLegacyWebPush(session)
+    supportsWebPush() &&
+      (!!getLegacyWebPush(session) || pushNotificationDetails?.clickRouting === true)
   );
 
   return (

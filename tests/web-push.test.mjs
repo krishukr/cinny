@@ -7,9 +7,26 @@ import {
   isWebPusher,
   parseWebPushConfig,
   readLegacyWebPush,
+  updateWebPusherRecipient,
   WEB_PUSH_NOTIFICATION,
 } from '../src/push/webPush.ts';
+import {
+  getPushClickUrl,
+  matchPushRecipient,
+  matchPushRecipients,
+  parsePushClickTarget,
+  parsePushRoute,
+  PUSH_CLICK_MESSAGE,
+  PUSH_ROUTE_FIELD,
+  readPushPayloadRoute,
+  toPushClickTarget,
+} from '../src/push/clickRoute.ts';
 
+const alice = '@alice:example.org';
+const bob = '@bob:example.org';
+const room = '!room:example.org';
+const eventId = '$event';
+const eventRoute = { v: 1, recipient: alice, roomId: room, eventId };
 const config = {
   pushNotifyUrl: 'https://push.example.org/_matrix/push/v1/notify',
   vapidPublicKey: Buffer.concat([Buffer.from([4]), Buffer.alloc(64)]).toString('base64url'),
@@ -46,6 +63,107 @@ test('registers with append so another account can keep its pusher on the same s
   assert.equal(isWebPusher({ ...pusher, app_id: 'other' }, config, subscription), false);
   assert.equal(isWebPusher({ ...pusher, pushkey: 'other' }, config, subscription), false);
   assert.throws(() => createWebPusher(config, { keys: {} }, 'en'), /incomplete/);
+});
+
+test('adds the MXID to just this account pusher when click routing is enabled', () => {
+  assert.equal(createWebPusher(config, subscription, 'en', alice).data.default_payload, undefined);
+  const experimental = { ...config, clickRouting: true };
+  assert.deepEqual(parseWebPushConfig(experimental), experimental);
+  const pusherA = createWebPusher(experimental, subscription, 'en', alice);
+  const pusherB = createWebPusher(experimental, subscription, 'en', bob);
+  assert.equal(pusherA.pushkey, pusherB.pushkey);
+  assert.deepEqual(pusherA.data.default_payload, {
+    [PUSH_ROUTE_FIELD]: { v: 1, recipient: alice },
+  });
+  assert.deepEqual(pusherB.data.default_payload, { [PUSH_ROUTE_FIELD]: { v: 1, recipient: bob } });
+});
+
+test('enriches an existing pusher in place, once, without losing its settings', () => {
+  const existing = createWebPusher(config, subscription, 'en');
+  existing.data.default_payload = { custom: 'keep' };
+  const experimental = { ...config, clickRouting: true };
+  const update = updateWebPusherRecipient(experimental, existing, subscription, alice);
+  assert.deepEqual(update, {
+    ...existing,
+    data: {
+      ...existing.data,
+      default_payload: { custom: 'keep', [PUSH_ROUTE_FIELD]: { v: 1, recipient: alice } },
+    },
+  });
+  assert.equal(updateWebPusherRecipient(experimental, update, subscription, alice), undefined);
+  assert.equal(
+    updateWebPusherRecipient(
+      experimental,
+      existing,
+      { ...subscription, endpoint: 'https://another.example/' },
+      alice
+    ),
+    undefined
+  );
+  assert.equal(updateWebPusherRecipient(config, existing, subscription, alice), undefined);
+});
+
+test('only routes a valid versioned recipient and a uniquely matched signed-in account', () => {
+  const payload = {
+    [PUSH_ROUTE_FIELD]: { recipient: alice, v: 1, eventId: '$not-from-homeserver' },
+    room_id: room,
+    event_id: eventId,
+    sender: bob,
+    content: { body: 'not routing data' },
+  };
+  assert.deepEqual(readPushPayloadRoute(payload), eventRoute);
+  assert.deepEqual(readPushPayloadRoute({ ...payload, room_id: '#alias:example.org' }), {
+    v: 1,
+    recipient: alice,
+  });
+  assert.deepEqual(readPushPayloadRoute({ ...payload, event_id: 'bad' }), {
+    v: 1,
+    recipient: alice,
+    roomId: room,
+  });
+  assert.equal(
+    readPushPayloadRoute({ ...payload, [PUSH_ROUTE_FIELD]: { v: 2, recipient: alice } }),
+    undefined
+  );
+  assert.equal(
+    readPushPayloadRoute({ sender: alice, room_id: room, event_id: eventId }),
+    undefined
+  );
+  assert.equal(parsePushRoute({ recipient: 'https://example.org', v: 1 }), undefined);
+  const account = { userId: alice, deviceId: 'a' };
+  assert.equal(matchPushRecipient([{ userId: bob }, account], alice), account);
+  assert.equal(matchPushRecipient([{ userId: bob }], alice), undefined);
+  assert.equal(matchPushRecipient([account, { ...account, deviceId: 'b' }], alice), undefined);
+});
+
+test('reads legacy single-recipient data and filters grouped clicks to actual, unambiguous sessions', () => {
+  const single = { v: 2, recipients: [alice], roomId: room, eventId };
+  assert.deepEqual(parsePushClickTarget(eventRoute), single);
+  const grouped = { ...single, recipients: [alice, bob] };
+  assert.deepEqual(parsePushClickTarget({ ...grouped, recipients: [alice, bob, alice] }), grouped);
+  assert.equal(parsePushClickTarget({ ...grouped, eventId: undefined }), undefined);
+  assert.equal(
+    parsePushClickTarget({ ...grouped, recipients: [alice, 'not a Matrix ID'] }),
+    undefined
+  );
+  assert.equal(parsePushClickTarget({ ...grouped, v: 3 }), undefined);
+  const sessionA = { userId: alice, deviceId: 'a' };
+  const sessionB = { userId: bob, deviceId: 'b' };
+  const other = { userId: '@charlie:example.org' };
+  assert.deepEqual(matchPushRecipients([sessionA, sessionB, other], grouped), [sessionA, sessionB]);
+  assert.deepEqual(matchPushRecipients([sessionB, other], grouped), [sessionB]);
+  assert.deepEqual(
+    matchPushRecipients([sessionA, { ...sessionA, deviceId: 'second' }, other], grouped),
+    []
+  );
+});
+
+test('cold click URL uses only an opaque one-time handle and the SW subdirectory', () => {
+  const id = '1234567890abcdef1234567890abcdef';
+  assert.equal(
+    getPushClickUrl('https://web.example.org/chat/', id),
+    `https://web.example.org/chat/?cinny-push=${id}`
+  );
 });
 
 test('records only explicit legacy opt-ins without copying the subscription auth secret', () => {
@@ -241,6 +359,177 @@ test('built worker sends previews to the notification UI, not to click data', as
     assert.equal(focused, true);
     assert.equal(closes, 2);
     assert.deepEqual(opened, [scope]);
+
+    const probes = [];
+    const received = [];
+    let aliceFocused = false;
+    windows[0] = {
+      url: `${scope}home/`,
+      postMessage: (msg, [port]) => {
+        probes.push(msg);
+        assert.equal(msg.probe, true, 'another account must not receive the event target');
+        port.postMessage(false);
+        port.close();
+      },
+      focus: () => assert.fail('wrong account tab'),
+    };
+    windows.push({
+      url: `${scope}direct/`,
+      postMessage: (msg, [port]) => {
+        assert.equal(msg.type, PUSH_CLICK_MESSAGE);
+        if (!msg.probe) received.push(msg.route);
+        port.postMessage(true);
+        port.close();
+      },
+      focus: async () => {
+        aliceFocused = true;
+      },
+    });
+    events.get('push')({
+      data: {
+        json: () => ({
+          [PUSH_ROUTE_FIELD]: { v: 1, recipient: alice },
+          room_id: room,
+          event_id: eventId,
+          type: 'm.room.encrypted',
+          content: { body: 'do not show plaintext' },
+          url: 'https://wrong.example/',
+        }),
+      },
+      waitUntil,
+    });
+    await pending;
+    const [encryptedTitle, encryptedOptions] = shown[2];
+    assert.equal(encryptedTitle, 'New encrypted Cinny message');
+    assert.equal(encryptedOptions.body, undefined);
+    assert.deepEqual(encryptedOptions.data, {
+      type: WEB_PUSH_NOTIFICATION,
+      ...toPushClickTarget(eventRoute),
+    });
+    events.get('notificationclick')({
+      notification: { data: encryptedOptions.data, close() {} },
+      waitUntil,
+    });
+    await pending;
+    assert.deepEqual(
+      probes.map(({ route }) => route),
+      [{ v: 1, recipient: alice }]
+    );
+    assert.deepEqual(received, [eventRoute]);
+    assert.equal(aliceFocused, true);
+    assert.deepEqual(opened, [scope]);
+  } finally {
+    delete globalThis.self;
+  }
+});
+
+test('built worker serializes same-event updates without merging distinct previews or dismissed notifications', async () => {
+  const scope = 'https://web.example.org/chat/';
+  const events = new Map();
+  const active = new Map();
+  const locks = new Map();
+  const shown = [];
+  const opened = [];
+  const charlie = '@charlie:example.org';
+  const listeners = {
+    addEventListener: (name, callback) => events.set(name, callback),
+    navigator: {
+      locks: {
+        request: (name, _options, callback) => {
+          const next = (locks.get(name) ?? Promise.resolve()).then(callback);
+          locks.set(
+            name,
+            next.catch(() => {})
+          );
+          return next;
+        },
+      },
+    },
+    registration: {
+      scope,
+      getNotifications: async ({ tag }) => (active.has(tag) ? [active.get(tag)] : []),
+      showNotification: async (title, options) => {
+        await new Promise((resolve) => setImmediate(resolve));
+        shown.push({ title, ...options });
+        if (options.tag) active.set(options.tag, options);
+      },
+    },
+    clients: {
+      matchAll: async () => [
+        {
+          url: `${scope}home/`,
+          postMessage: () => assert.fail('grouped click must not pick a tab'),
+        },
+      ],
+      openWindow: async (url) => opened.push(url),
+    },
+  };
+  globalThis.self = listeners;
+  try {
+    await import('../dist/sw.js?grouped');
+    const push = (recipient, fields = {}) =>
+      new Promise((resolve) => {
+        events.get('push')({
+          data: {
+            json: () => ({
+              [PUSH_ROUTE_FIELD]: { v: 1, recipient },
+              room_id: room,
+              event_id: eventId,
+              type: 'm.room.message',
+              content: { body: 'Hello' },
+              ...fields,
+            }),
+          },
+          waitUntil: (promise) => resolve(promise),
+        });
+      });
+    await push(alice);
+    const [first] = shown;
+    assert.ok(first.tag);
+    assert.equal(first.body, 'Hello');
+    assert.equal(first.silent, undefined);
+    assert.deepEqual(first.data.recipients, [alice]);
+    await Promise.all([push(bob), push(charlie)]);
+    const combined = active.get(first.tag);
+    assert.equal(active.size, 1);
+    assert.equal(combined.silent, true);
+    assert.equal(combined.body, 'Hello\n\nReceived by 3 accounts');
+    assert.deepEqual(new Set(combined.data.recipients), new Set([alice, bob, charlie]));
+    await push(bob);
+    assert.equal(active.get(first.tag).data.recipients.length, 3);
+
+    await push(bob, { content: {} });
+    await push(bob, { event_id: '$another' });
+    await push(bob, { room_id: '!another:example.org' });
+    assert.equal(active.size, 4);
+    assert.deepEqual(
+      shown.slice(-3).map((entry) => entry.data.recipients),
+      [[bob], [bob], [bob]]
+    );
+    await push(bob, { event_id: undefined });
+    assert.equal(shown.at(-1).tag, undefined);
+    assert.equal(active.size, 4);
+
+    await new Promise((resolve) => {
+      events.get('notificationclick')({
+        notification: {
+          data: combined.data,
+          close() {
+            active.delete(first.tag);
+          },
+        },
+        waitUntil: (promise) => resolve(promise),
+      });
+    });
+    assert.deepEqual(opened, [scope]); // No IndexedDB in Node: fall back rather than auto-pick.
+    await push(bob);
+    assert.equal(active.get(first.tag).silent, undefined);
+    assert.deepEqual(active.get(first.tag).data.recipients, [bob]);
+
+    listeners.navigator.locks.request = () => Promise.reject(new Error('Lock unavailable'));
+    await push(alice);
+    assert.equal(shown.at(-1).tag, undefined);
+    assert.deepEqual(shown.at(-1).data.recipients, [alice]);
   } finally {
     delete globalThis.self;
   }

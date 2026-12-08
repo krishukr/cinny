@@ -493,9 +493,12 @@ export const useJumpHandlers = (
       }
       if (evtId !== threadId) {
         setEventLoading(true);
-        const target = await timeline.jumpToEvent(evtId);
+        // An event can be deleted or become inaccessible between a notification click
+        // and the context request. Leave the timeline usable in that case.
+        const target = await timeline.jumpToEvent(evtId).catch(() => undefined);
         if (!alive()) return;
         setEventLoading(false);
+        if (!target) return;
 
         if (target.type === 'thread' && target.threadId !== threadId) {
           // load the thead event belongs to.

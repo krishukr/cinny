@@ -37,6 +37,7 @@ import {
   createWebPusher,
   isWebPusher,
   matchesApplicationServerKey,
+  updateWebPusherRecipient,
   WebPushConfig,
 } from '../../push/webPush';
 import { useClient } from './useClient';
@@ -55,7 +56,7 @@ const expired = ({ expirationTime }: PushSubscription): boolean =>
   expirationTime !== null && expirationTime <= Date.now();
 
 function getWebPushQueryKey({ baseUrl, userId, deviceId }: Session, config?: WebPushConfig) {
-  return ['web-push', baseUrl, userId, deviceId, config?.webPushAppID];
+  return ['web-push', baseUrl, userId, deviceId, config?.webPushAppID, config?.clickRouting];
 }
 
 async function registerWebPush(
@@ -63,9 +64,9 @@ async function registerWebPush(
   config: WebPushConfig,
   subscription: PushSubscriptionJSON
 ): Promise<PusherRef> {
-  const body = createWebPusher(config, subscription, navigator.language || 'en');
+  const body = createWebPusher(config, subscription, navigator.language || 'en', ct.session.userId);
   const [err] = await parseMatrixResp(await ct.requestAuthJSON(postPushersSet({ body })));
-  if (err) throw new Error('The homeserver could not enable push. Try again.');
+  if (err) throw new Error('Could not enable background notifications. Try again.');
   return { app_id: body.app_id, pushkey: body.pushkey };
 }
 
@@ -93,6 +94,15 @@ export function useWebPushStatus(config: WebPushConfig | undefined, enabled: boo
           (!appKey || matchesApplicationServerKey(appKey, config));
 
         if (registered) {
+          const update =
+            usable &&
+            updateWebPusherRecipient(config, registered, subscriptionJSON, session.userId);
+          if (update) {
+            // Routing enrichment is best effort: a working subscription stays enabled.
+            await ct
+              .requestAuthJSON(postPushersSet({ body: update }), AbortSignal.timeout(3000))
+              .catch(() => undefined);
+          }
           const current = { app_id: registered.app_id, pushkey: registered.pushkey };
           const live = mergePushers(
             [current],
@@ -137,14 +147,14 @@ export function useChangeWebPush(config?: WebPushConfig) {
 
   return useMutation({
     mutationFn: async (action: WebPushAction) => {
-      if (!config) throw new Error('Web Push is not configured.');
+      if (!config) throw new Error('Background notifications are not configured.');
       if (
         (action === 'enable' || action === 'repair' || action === 'recreate') &&
         window.Notification.permission !== 'granted'
       ) {
         const permission = await window.Notification.requestPermission();
         if (permission !== 'granted') {
-          throw new Error('Allow notifications in your browser before enabling push.');
+          throw new Error('Allow notifications in your browser’s site settings and try again.');
         }
       }
       await withWebPushLock(async () => {
@@ -157,7 +167,10 @@ export function useChangeWebPush(config?: WebPushConfig) {
             getWebPushBindings(session).filter((p) => failed.some((ref) => samePusher(p, ref)))
           );
           if (failed.length > 0) {
-            throw new Error(`${failed.length} pusher(s) could not be removed. Retry Reset All.`);
+            const subscriptions = failed.length === 1 ? 'subscription' : 'subscriptions';
+            throw new Error(
+              `Could not remove ${failed.length} notification ${subscriptions}. Try again.`
+            );
           }
           return;
         }
@@ -171,7 +184,7 @@ export function useChangeWebPush(config?: WebPushConfig) {
           const failed = await removePushers(ct.requestAuthJSON, previous);
           saveWebPushBindings(session, failed);
           if (failed.length > 0)
-            throw new Error('Some registrations could not be disabled. Retry.');
+            throw new Error('Could not fully disable background notifications. Try again.');
           return;
         }
 
@@ -183,7 +196,7 @@ export function useChangeWebPush(config?: WebPushConfig) {
             .subscribe({ userVisibleOnly: true, applicationServerKey: config.vapidPublicKey })
             .catch(() => {
               throw new Error(
-                'Could not subscribe this browser. Check permission or recreate the subscription.'
+                'Could not set up background notifications. Check your browser’s notification permissions or choose Recreate.'
               );
             });
         let subscription: PushSubscription;
@@ -203,7 +216,9 @@ export function useChangeWebPush(config?: WebPushConfig) {
           // A missing subscription can be repaired without changing a subscription that other
           // accounts still share. A key mismatch or stale live subscription needs explicit rebuild.
           if (current && expired(current)) {
-            throw new Error('The existing subscription expired. Recreate it to restore push.');
+            throw new Error(
+              'This browser’s subscription has expired. Choose Recreate to restore background notifications.'
+            );
           }
           subscription = await subscribe();
         }
@@ -218,7 +233,7 @@ export function useChangeWebPush(config?: WebPushConfig) {
         );
         if (failed.length > 0) {
           throw new Error(
-            'Push is enabled, but old registrations could not be removed. Retry Repair.'
+            'Background notifications are on, but some old subscriptions could not be removed. Choose Repair to try again.'
           );
         }
       });

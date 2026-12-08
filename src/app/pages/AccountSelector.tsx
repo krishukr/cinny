@@ -41,8 +41,15 @@ import { useSessionRequest } from '../hooks/sw/useSessionRequest';
 import { useDocumentVisibilityChange } from '../hooks/useDocumentVisibilityChange';
 import { useDocumentFocusChange } from '../hooks/useDocumentFocusChange';
 import { useSingleSessionTab } from '../hooks/useSingleSessionTab';
+import { useColdWebPushClick, useWarmWebPushClick } from '../hooks/useWebPushClick';
 
-function AccountCard({ session }: { session: Session }) {
+function AccountCard({
+  session,
+  onSelect,
+}: {
+  session: Session;
+  onSelect?: (userId: string) => void;
+}) {
   const { userId } = session;
   const navigate = useNavigate();
   const [sessionUserId, setSessionUserId] = useAtom(sessionUserIdAtom);
@@ -68,6 +75,10 @@ function AccountCard({ session }: { session: Session }) {
     : undefined;
 
   const handleClick = () => {
+    if (onSelect) {
+      onSelect(userId);
+      return;
+    }
     if (sessionUserId !== userId) {
       setSessionUserId(userId);
     }
@@ -130,6 +141,7 @@ export function AccountSelector() {
   const navigate = useNavigate();
 
   const sessions = useSessions();
+  const pushChoice = useColdWebPushClick(sessions);
   useSessionRequest(sessions);
 
   if (sessions.length === 0) {
@@ -144,10 +156,12 @@ export function AccountSelector() {
           <AuthLogo large />
           <Box direction="Column" gap="100" alignItems="Center">
             <Text size="H3" priority="400" align="Center">
-              Welcome to Cinny
+              {pushChoice ? 'Open Notification' : 'Welcome to Cinny'}
             </Text>
             <Text size="T300" priority="400" align="Center">
-              Choose an account to continue.
+              {pushChoice
+                ? 'Choose an account that received this notification.'
+                : 'Choose an account to continue.'}
             </Text>
           </Box>
         </Box>
@@ -156,28 +170,36 @@ export function AccountSelector() {
           <Text size="L400" priority="400">
             Accounts
           </Text>
-          {sessions.map((session) => (
-            <AccountCard key={session.userId} session={session} />
+          {(pushChoice?.accounts ?? sessions).map((session) => (
+            <AccountCard key={session.userId} session={session} onSelect={pushChoice?.select} />
           ))}
         </Box>
-        <OrDivider />
-        <Box direction="Column" gap="300">
-          <Button
-            type="button"
-            variant="Primary"
-            size="500"
-            before={<Icon size="400" src={Icons.Plus} />}
-            onClick={() => navigate(getLoginPath())}
-          >
-            <Text as="span" size="B500">
-              Add Account
-            </Text>
+        {pushChoice ? (
+          <Button variant="Secondary" onClick={pushChoice.cancel}>
+            <Text size="B400">Show All Accounts</Text>
           </Button>
-        </Box>
-        <span data-spacing-node />
-        <Text size="T300" align="Center">
-          Do not have an account? <Link to={getRegisterPath()}>Register</Link>
-        </Text>
+        ) : (
+          <>
+            <OrDivider />
+            <Box direction="Column" gap="300">
+              <Button
+                type="button"
+                variant="Primary"
+                size="500"
+                before={<Icon size="400" src={Icons.Plus} />}
+                onClick={() => navigate(getLoginPath())}
+              >
+                <Text as="span" size="B500">
+                  Add Account
+                </Text>
+              </Button>
+            </Box>
+            <span data-spacing-node />
+            <Text size="T300" align="Center">
+              Do not have an account? <Link to={getRegisterPath()}>Register</Link>
+            </Text>
+          </>
+        )}
       </Box>
     </AuthLayout>
   );
@@ -197,6 +219,7 @@ export function ClientAccountSelector() {
 
   useSessionRequest(sessions, userId);
   useSingleSessionTab(session?.userId);
+  useWarmWebPushClick(session?.userId);
 
   const handleVisibility = useCallback(
     (visible: boolean) => {
