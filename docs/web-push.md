@@ -1,26 +1,28 @@
-# Cinny 5 Web Push（WIP）
+# Cinny 5 Web Push (WIP)
 
-**已合入 `dev`，尚未完成发布验收。** 基础投递已用现有网关验证，收件人透传、真实系统通知和旧版原地升级等仍需验证，见 [`TASKS.md`](../TASKS.md) 的 P2。
+**Merged into `dev`, but not yet cleared for release.** Basic delivery works with the existing gateway. Live recipient passthrough, system notification behavior, and in-place upgrades still need verification. See the P2 checklist in [`TASKS.md`](../TASKS.md).
 
-Fork 的 [`config.json`](../config.json) 默认沿用 Fork 的网关 `sygnal.krishu.moe`、应用 ID `moe.krishu.cinny.web` 和现有 VAPID 公钥。联调可共用此网关，建议使用测试账号和独立测试域名或浏览器配置，避免改动旧版客户端正在使用的订阅。配置网关不会为新用户自动注册；首次使用须手动开启并授权。
+The fork's [`config.json`](../config.json) uses the existing gateway at `sygnal.krishu.moe`, app ID `moe.krishu.cinny.web`, and VAPID public key by default. Reuse the gateway for integration testing, but use test accounts and an isolated domain or browser profile to avoid modifying subscriptions still in use by the previous version. Configuring a gateway does not opt in new users. Each user must enable background notifications and grant browser permission on first use.
 
-自托管见 [Sygnal 部署指南](sygnal-setup.md)。Sygnal 的 `apps:` 键必须与 `webPushAppID` 一致，其 VAPID 私钥需与配置中的公钥配对。不要将私钥写入 `config.json`。移除此配置只隐藏 Web Push 设置，不会删除 homeserver 上已注册的推送器。
+For self-hosting, see the [Sygnal setup guide](sygnal-setup.md). The app key under Sygnal's `apps:` must match `webPushAppID`, and the gateway's VAPID private key must match the configured public key. Never put the private key in `config.json`. Removing the configuration hides the Web Push settings but does not remove registered pushers from homeservers.
 
-1. 用 Node 24.13.1 运行 `npm ci`、`npm run build`、`node --test tests/*.test.mjs`。用 HTTPS 部署构建产物；本地开发可使用浏览器认可的 localhost 安全上下文。
-2. 登录账号 A，在 Settings → Notifications → Background Notifications 中启用。浏览器通知权限和 homeserver 注册均成功后，开关才显示启用。
-3. 用另一个账号发送普通消息、贴纸、加密消息和邀请，确认关闭应用后仍有通知。网关提供内容时，普通消息和贴纸显示发送者、房间名及纯文本正文；邀请显示邀请者与房间；加密消息不显示正文。无正文或缺少事件类型时回退到通用提示。在有有效 Web Push 配置的部署中，点击跳转默认开启；缺少收件账号等必要字段时仍回到账号选择页。
-4. 同一浏览器登录账号 B（先测同 homeserver，再测不同 homeserver），分别启用 A 和 B，确认都能接收。仅关闭 A，验证 B 仍接收。账号的 homeserver pusher 被删除，但浏览器订阅不会被取消。
-5. 同时开启 **Desktop Notifications** 和 **Background Notifications**：保持 A 的页面可见，在另一房间发消息，确认页面先到或 SW 先到都只提醒一次；再隐藏或关闭 A 的页面，确认仍有后台推送。仅关闭 A 的后台推送，确认 B 不受影响。
+## Smoke Test
 
-## 点击通知：从 Web Push payload 定位（账号，房间，消息）
+1. With Node 24.13.1, run `npm ci`, `npm run build`, and `node --test tests/*.test.mjs`. Serve the build over HTTPS. For local development, use a localhost origin the browser treats as secure.
+2. Sign in to account A and enable **Background Notifications** under **Settings → Notifications**. The switch shows as enabled only after the browser grants permission and the homeserver registers the pusher.
+3. Send an ordinary message, a sticker, an encrypted message, and an invitation from another account. Verify delivery with the app closed. When the gateway supplies content, ordinary messages and stickers show the sender, room, and plain-text body. Invitations show the inviter and room. Encrypted messages never show the body. Missing content or event types fall back to a generic alert. Precise click routing is enabled by default for valid Web Push configurations, but missing routing data such as the recipient can still take the user to the account picker.
+4. Sign in to account B in the same browser. Test once with both accounts on the same homeserver and again with accounts on different homeservers. Enable background notifications for A and B and check that both receive pushes. Disable only A and verify that B still receives pushes. A's homeserver pusher is removed, but the browser subscription is not canceled.
+5. Enable both **Desktop Notifications** and **Background Notifications**. With A's page visible, send a message in a different room and test both arrival orders: page first and service worker first. Check for duplicate alerts. Hide or close A's page and verify background delivery. Disable background notifications for A only and confirm that this does not affect B.
 
-**状态：已实现，默认开启，待现网验收。** 有效的 Web Push 配置未填写 `clickRouting` 时也会开启。继续使用现有网关、应用 ID 和 VAPID 公钥，无需修改 Sygnal 配置。测试或回退时可显式设 `pushNotificationDetails.clickRouting: false`，让点击恢复到普通账号选择页，不停止 Web Push，也不会删除已写到旧 pusher 的 `recipient`。
+## Notification Click Routing
 
-对应关系是 **`(recipient, room_id, event_id)`**，其中 `recipient` 就是收件账号的完整 Matrix 用户 ID（MXID，如 `@alice:example.org`）：账号来自接收推送的 pusher，房间和消息来自触发推送的 Matrix 事件。三者不一定都能取得；只在已确认的范围内导航，不用发送者、当前标签页或最近打开的房间补空缺。
+**Implemented and enabled by default; live gateway verification is pending.** A valid Web Push configuration enables precise routing even if `clickRouting` is omitted. The existing gateway, app ID, and VAPID public key do not need to change. Set `pushNotificationDetails.clickRouting: false` for testing or rollback to the standard account picker. This does not stop push delivery or remove `recipient` metadata already stored on a pusher.
 
-### 传输格式 v1：固定收件账号，动态事件坐标
+The routing key is **`(recipient, room_id, event_id)`**. The `recipient` is the full Matrix user ID (MXID), such as `@alice:example.org`, taken from the pusher receiving the notification. The room and event come from the Matrix event that triggered it. Route only as far as the available fields allow. Never fill gaps from the sender, the active tab, or the last room opened.
 
-1. **客户端 → homeserver（注册时）：**当前会话调用 `POST /_matrix/client/v3/pushers/set`，保留 `append: true`、`pushkey: p256dh` 以及现有 `data.url`、`endpoint`、`auth`、`events_only: true`。只给 `data` 增加以下 `default_payload`，`recipient` 直接取当前已认证会话的 `userId`。网关因此可见收件 MXID；不额外传设备 ID 或访问凭据，不把 MXID 写入诊断日志：
+### Wire Format v1: Recipient on the Pusher, Room and Event on Each Push
+
+1. **Client → homeserver, on registration:** The authenticated session calls `POST /_matrix/client/v3/pushers/set` with `append: true`, `pushkey` set to `p256dh`, and the existing `data.url`, `endpoint`, `auth`, and `events_only: true` values. It adds the following `default_payload` under `data`, using the authenticated session's `userId` as `recipient`. The gateway sees the recipient MXID, but no additional device ID or access credentials. Do not log the MXID in diagnostics.
 
    ```json
    {
@@ -30,8 +32,8 @@ Fork 的 [`config.json`](../config.json) 默认沿用 Fork 的网关 `sygnal.kri
    }
    ```
 
-2. **homeserver → Sygnal（每次通知）：**[Matrix Push Gateway API](https://spec.matrix.org/latest/push-gateway-api/#post_matrixpushv1notify) 的 `notification` 提供事件数据，`notification.devices[].data` 来自各自的 pusher。`sender` 是发送者，`user_is_target` 是布尔值，都不是收件账号 ID。多个账号可共用浏览器订阅，故 `endpoint`、`pushkey`、`app_id` 也不能区分它们。
-3. **Sygnal → SW（浏览器解密后）：**[上游 WebpushPushkin 的 `_build_payload`](https://github.com/element-hq/sygnal/blob/main/sygnal/webpushpushkin.py) 先把**本设备**的 `default_payload` 合到顶层，再从通知填入 `room_id`、`event_id`、`type` 等字段；不是把整个 `/notify` 请求发给浏览器。自定义键使用命名空间，避免和标准字段冲突。以下是**预期样例，不是现网抓包**：
+2. **Homeserver → Sygnal, on each notification:** The [Matrix Push Gateway API](https://spec.matrix.org/latest/push-gateway-api/#post_matrixpushv1notify) carries event data under `notification` and each pusher's data in `notification.devices[].data`. Neither `sender` nor the boolean `user_is_target` identifies the recipient account. Multiple accounts can share a browser subscription, so `endpoint`, `pushkey`, and `app_id` cannot distinguish them either.
+3. **Sygnal → service worker, after browser decryption:** [Sygnal's `_build_payload`](https://github.com/element-hq/sygnal/blob/main/sygnal/webpushpushkin.py) merges the target device's `default_payload` into the top level, then fills fields such as `room_id`, `event_id`, and `type` from the notification. It does not forward the entire `/notify` request. The custom field is namespaced to avoid conflicts with standard fields. This is an **expected payload, not a capture from the live gateway**:
 
    ```json
    {
@@ -41,22 +43,22 @@ Fork 的 [`config.json`](../config.json) 默认沿用 Fork 的网关 `sygnal.kri
      "type": "m.room.message",
      "sender_display_name": "Ada",
      "room_name": "Garden",
-     "content": { "msgtype": "m.text", "body": "明天见" }
+     "content": { "msgtype": "m.text", "body": "See you tomorrow" }
    }
    ```
 
-   `room_id` 和 `event_id` 必须是有效的 Matrix 房间 ID 和事件 ID，作为不透明字符串使用，不解析其中的域名来找账号。`type`、`membership`、`content`、显示名和计数都是可选字段，不参与三元组标识。示例的目标就是 `(@alice:example.org, !garden:example.org, $ev42)`。若同一浏览器的 Bob 也收到同一事件，他的三元组只有第一项不同（`@bob:example.org`）。两次投递仍分别归属 A、B，仅在浏览器显示时按下面的规则合并。
+   Treat valid Matrix room and event IDs as opaque strings. Do not use their domain portions to select an account. Fields such as `type`, `membership`, `content`, display names, and counts are optional and are not part of the routing key. The example targets `(@alice:example.org, !garden:example.org, $ev42)`. If Bob receives the same event in the same browser, only the first value changes, to `@bob:example.org`. The two deliveries retain their separate recipients and may be grouped for display.
 
-### 账号匹配与旧订阅迁移
+### Account Matching and Existing Subscriptions
 
-- `recipient` 标识**账号**，不标识某一次登录，也不是访问授权。不生成 UUID，不维护额外的账号映射表。点击时由页面用完整 MXID 精确匹配现有登录会话的 `userId`（含服务器名，不按昵称匹配）；仅有一个匹配时才自动进入。账号已退出或有多个匹配会话则回到选择页。同一账号退出后重新登录，旧通知仍可定位到该账号，但只能访问新会话有权读取的事件。
-- **原地升级不要求用户重开推送。** 对已确认启用、与当前订阅匹配但缺 `recipient` 的旧 pusher，在原账号下以相同 `app_id` / `pushkey` 更新 `data`，保留其余设置及 `append: true`，不取消订阅、不弹授权。若旧版前台临时移除了 pusher，仅沿用前文的严格恢复条件。更新失败或旧通知没有 `recipient` 时，仍可展示预览，点击回到选择页。
+- `recipient` identifies an account, not a specific login, and grants no access. Cinny does not generate a UUID or maintain an extra account mapping. On click, the page matches the full MXID, including its server name, against signed-in sessions' `userId` values. It enters an account automatically only if the match is unique. If the account has signed out or the match is ambiguous, it returns to the picker. Signing in again can restore routing to that account, but only to events the new session has permission to read.
+- **An in-place upgrade does not require enabling push again.** If an enabled pusher matches the current browser subscription but lacks `recipient`, the original account updates `data` using the same `app_id` and `pushkey`. It keeps `append: true` and the remaining settings without unsubscribing or prompting for permission. If the old client temporarily removed the pusher in the foreground, the stricter [upgrade conditions](#in-place-upgrade-from-412x) apply. If the update fails or a push lacks `recipient`, its preview can still appear, but clicks fall back to the account picker.
 
-### 同一条消息只显示一条通知
+### Grouping Background Notifications
 
-仅合并**有明确收件账号、房间 ID、事件 ID，且最终显示的标题和正文完全一致**的 Web Push。第一份立即显示；后续推送沿用从上述字段生成的 `tag`，更新仍在显示的通知，不再请求提示音。正文末尾只加「N 个账号收到」，不在锁屏显示账号名。正文不同（例如一个账号只有通用提示）、事件 ID 缺失，或浏览器无法用 Web Locks 串行读写时，各自显示。手动划掉后不会保留去重记录，之后收到的推送仍正常显示。
+Group only Web Push notifications with known recipients, the same room and event IDs, and exactly the same displayed title and body. Show the first notification immediately. Later deliveries reuse the same `tag` to update a notification that is still visible without requesting another sound. The body adds only a recipient count, such as “2 accounts received this notification,” not account names that would appear on the lock screen. Keep notifications separate if previews differ, IDs are missing, or Web Locks cannot serialize the update. After the user dismisses the notification, no deduplication record is retained; a later delivery can show again.
 
-收件账号列表直接保存在通知的 `Notification.data`，不建立账号映射表，也不改 Sygnal 的传输格式。新通知使用本地格式 v2；点击仍兼容以前只有 `recipient` 的 v1 通知：
+Store recipients directly in `Notification.data`. This does not require an account mapping or a change to Sygnal's wire format. New notifications use local format v2; clicks still accept v1 notifications with a single `recipient`:
 
 ```json
 {
@@ -68,76 +70,78 @@ Fork 的 [`config.json`](../config.json) 默认沿用 Fork 的网关 `sygnal.kri
 }
 ```
 
-### 从三元组到点击行为
+### Click Behavior and Fallbacks
 
-SW 只接受已知版本、格式正确的 `recipient` 和允许的 Matrix 字段；非法 ID 按缺失处理，绝不执行 payload 提供的 URL。预览与路由分开：沿用现有普通消息/贴纸纯文本、邀请提示和加密通用提示；加密事件即使夹带 `content.body` 也不展示。`Notification.data` 只保存上述白名单路由字段（缺失字段省略），不保存原 payload、正文、密文、显示名或凭据。
+The service worker accepts only supported versions, valid recipient MXIDs, and the expected Matrix routing fields. It treats invalid IDs as missing and never follows a payload-provided URL. Preview and routing are separate: ordinary messages and stickers can show plain text, invitations have their own preview, and encrypted events remain generic even if `content.body` is present. `Notification.data` contains only the allowed routing fields, omitting missing values. It does not carry the original payload, message body, ciphertext, display names, or credentials.
 
-| 点击时能确认的目标                                | 行为                                                                                                                                                                                                                                                  |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 缺少或无效的 MXID、未知版本或没有匹配的已登录会话 | 回到账号选择页；不拿候选房间/事件去其他账号中试找。                                                                                                                                                                                                   |
-| 多个收件账号仍登录                                | 只展示这些账号供选择，不按活跃账号自动决定；点击选定账号后打开对应消息。                                                                                                                                                                              |
-| 已知账号，仅有计数或无有效房间 ID                 | 打开该账号的通知收件箱，不虚构房间或事件 ID。上游 Sygnal 的 `events_only: true` 通常会过滤没有 `event_id` 的通知，不能依赖这种推送更新角标。                                                                                                          |
-| 已知账号，事件是发给本人的邀请                    | 打开该账号邀请收件箱，按 `room_id` 匹配仍存在的邀请。用账号本地邀请状态核实，不把房间内任意 `membership: invite` 当成本人被邀请。                                                                                                                     |
-| 已知账号及房间，没有有效事件 ID                   | 房间对该账号可访问则打开房间；已退出或不可达则打开该账号收件箱。                                                                                                                                                                                      |
-| 完整三元组（含贴纸、加密事件）                    | 在目标会话加载该房间的事件上下文，用 `useRoomNavigate().navigateRoom(roomId, eventId, { replace: true })` 定位。若同步/解密确认是线程回复，进入该线程并定位回复，仍以回复自身的 `event_id` 为消息键。事件不可达则退到可访问房间，再退到该账号收件箱。 |
+| Confirmed target at click time                                             | Behavior                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Missing or invalid MXID, unknown version, or no matching signed-in session | Open the account picker. Do not try the room or event under other accounts.                                                                                                                                                                                                                                                              |
+| Multiple recipients still signed in                                        | Show only those recipients. Let the user choose which account opens the message rather than preferring the active account.                                                                                                                                                                                                               |
+| Known account, but only a count or no valid room ID                        | Open that account's notification inbox. Do not invent IDs. Sygnal normally filters out pushes without an `event_id` when `events_only: true`, so do not rely on these pushes for badges.                                                                                                                                                 |
+| Known account and a current invitation to that account                     | Open its invitation inbox. Use the account's local invitation state to confirm the match by `room_id`; an arbitrary `membership: invite` event in the room is not enough.                                                                                                                                                                |
+| Known account and room, but no valid event ID                              | Open the room if the account can access it. Otherwise, open its notification inbox.                                                                                                                                                                                                                                                      |
+| Full routing key, including stickers and encrypted events                  | Load event context in the target session and navigate with `useRoomNavigate().navigateRoom(roomId, eventId, { replace: true })`. If sync or decryption identifies a thread reply, open the thread and jump to that reply's own `event_id`. If the event is inaccessible, fall back to the room if accessible and otherwise to the inbox. |
 
-单一收件账号的热启动用 `postMessage` 探测窗口，只有当前会话匹配的窗口才收到房间和事件 ID。冷启动或多收件账号点击则在 IndexedDB 暂存目标（有效期 5 分钟），从 SW scope 打开带一次性 `cinny-push` 句柄的应用入口；页面读取后删除记录并移除 URL 中的句柄。URL 不含 MXID、房间 ID 或事件 ID。这个句柄只用于交接一次点击，不是收件人代号，也不需要维护账号映射表。等初始同步界面结束后，在目标会话中核对邀请/加入状态，再定位事件；查询失败或超时走上述回退。最终页面路径交给上游 router/pathUtils，hash 和子目录部署仍需真机回归。此合并仅改变后台 Web Push 的显示；与页面提醒的分工如下。
+For a single recipient on a warm start, the service worker checks open windows with `postMessage`. It sends the room and event IDs only to a window whose active session matches. On a cold start or with multiple recipients, it stores the target in IndexedDB for up to five minutes and opens the entry page within the service worker's scope with a one-time `cinny-push` handle. The page consumes the record and removes the handle from the URL. The URL never carries MXIDs, room IDs, or event IDs. The handle is only for the click handoff, not an account identifier.
 
-### 已完成的本地验证
+After initial sync, the selected session checks whether it has an invitation or has joined the room, then navigates to the event. Failed or timed-out lookups use the fallbacks above. The upstream router and `pathUtils` build the final route. Hash routing and subdirectory deployments still need real-device verification. Background grouping only changes how background pushes are displayed; coordination with desktop notifications is covered below.
 
-- 生产构建和 20 项 Web Push 自动测试通过。其中构建后的 SW 模拟测试覆盖同一事件并发合并、不同预览/事件不合并、通知关闭后再次投递，以及点击不擅自选择收件账号。
-- 隔离 Chromium 用模拟会话验证冷启动只列出实际收件账号、选择后进入正确会话、只剩一个收件账号时自动打开。未用系统通知 UI 或真实 Sygnal 验收合并与事件跳转。
+### Completed Local Verification
 
-### 上线前验证门槛
+- At the click-routing milestone, the production build and 20 Web Push tests passed. Built service-worker tests covered concurrent delivery, distinct previews and events, redelivery after dismissal, and clicks that do not assume a recipient account.
+- An isolated Chromium profile with mock sessions verified the cold-start picker, navigation to the selected recipient, and automatic navigation when only one recipient remained. These tests did not use the OS notification UI or the live Sygnal gateway to verify grouping and event navigation.
 
-- 在隔离部署用默认配置联调（无需手动开启 `clickRouting`），用现有 Sygnal、测试账号 A/B 和同一浏览器订阅注册，先查各自的 `/pushers` 确认 `recipient` 等于各自的完整 MXID，再用同一房间、同一事件分别触发两份通知。**必要证据是 SW 实收**各自正确的 MXID 及相同 `room_id` / `event_id`；仅见到注册回包或 `/notify` 日志不算透传成功。同/不同 homeserver 各测一次，记录脱敏结果，不记录完整 payload、订阅地址或密钥。若部署的网关丢弃 `recipient`，点击应回到选择页；如发现透传异常或串号，设 `clickRouting: false` 暂停精确跳转并排查。
-- 验证 A/B 同一事件且预览一致时只显示一条，第二份不响铃；预览不一致时各自显示，划掉后重新投递仍显示新通知。点击合并通知时只列实际已登录收件账号；单收件人 A 的旧通知在退出 A 后绝不进入 B。用无 `recipient` 的老推送、未知版本、无效 JSON、缺房间/事件、计数、邀请、加密和线程回复覆盖降级。覆盖前台/关闭应用、多标签页、启动同步、PWA、hash/子目录，以及不重新授权的原地升级。这些是**待验收项**，不属于下面已通过的基础投递联调。
+### Required Before Release
 
-## 兼容 4.12.x 的通知入口
+- Use the default configuration on an isolated deployment with the existing Sygnal gateway, two test accounts, and one browser subscription. Check each account's `/pushers` response for its own full MXID. Trigger a notification for both accounts with the same room and event. **The service worker must actually receive both pushes**, each with the correct recipient and the same `room_id` and `event_id`. Registration responses and `/notify` logs are not sufficient. Test with both the same and different homeservers. Record only redacted results, not full payloads, subscription URLs, or keys. If the gateway drops `recipient`, the click should open the account picker. If passthrough is incorrect or crosses accounts, disable precise routing with `clickRouting: false` while investigating.
+- Verify that matching previews for A and B produce one alert and that the second delivery is silent. Verify separate alerts for different previews, and that a later push can display after dismissal. Grouped clicks must list only signed-in recipients. A notification addressed only to A must never open B after A signs out. Test old pushes without `recipient`, unknown versions, invalid JSON, missing room or event IDs, count-only pushes, invitations, encrypted messages, and thread replies. Cover foreground and closed states, multiple tabs, initial sync, installed PWAs, hash and subdirectory deployments, and in-place upgrade without a new permission prompt. These checks are separate from the basic delivery smoke test already completed.
 
-- 仍可打开同一部署下的 `/to/<roomId>/<eventId>` 旧链接（事件 ID 可省略）；新版通知不会生成这类链接。hash 部署也兼容旧 worker 打开的物理 `/to/…` 路径，并转换到配置的 hash basename。托管服务须把现存的旧路径回退到 SPA 入口，否则前端无法接手。
-- 新 SW 激活后，点击系统通知中心残留的 4.12.x 普通消息、贴纸或加密消息通知时，只取校验后的房间和事件 ID。用同一作用域下的一次性 IndexedDB 句柄交给页面，不信任旧通知的发送者、附带的收件人字段或 URL。不兼容旧版邀请或仅计数通知的数据。存储不可用时打开普通账号选择页。
-- 只登录一个账号时直接用该账号打开，保留 4.12.x 单账号体验；已登录多个时必须选择，不用最近使用的账号猜。选定账号后走新版导航和权限检查：事件不可读时打开可访问的房间，房间不可访问则回通知收件箱；没有已登录账号时进入登录页。这是旧入口兼容，不受新 Web Push 的 `clickRouting` 开关影响。
-- 自动测试及隔离 Chromium 模拟已覆盖旧链接、账号选择和旧格式通知交接；真实升级请先让旧通知留在系统通知中心，确认新版 SW 已激活后再点击。
+## Legacy 4.12.x Notification Links
 
-## 页面桌面通知和后台 Web Push 的分工
+- Same-deployment `/to/<roomId>/<eventId>` links still work, with the event ID optional. New notifications do not generate these links. Hash deployments also accept the path-based `/to/…` URL opened by the old worker and convert it to the configured hash basename. The host must serve the SPA entry page for those legacy paths.
+- After the new service worker takes over, clicks on 4.12.x ordinary-message, sticker, or encrypted-message notifications left in the notification center use only validated room and event IDs. The worker passes them to the page with a one-time IndexedDB handle scoped to the deployment. It does not trust the sender, an extra recipient field, or a URL from the old notification. Legacy invitation and count-only data are not supported. If storage is unavailable, open the standard account picker.
+- If exactly one account is signed in, open it directly to preserve the 4.12.x experience. With more than one account, ask the user to choose rather than guessing from the last active account. Apply the new navigation and permission checks: fall back from an inaccessible event to an accessible room, then to the notification inbox if the room is inaccessible. If no account is signed in, show sign-in. This compatibility path is independent of `clickRouting`.
+- Automated tests and an isolated Chromium simulation covered legacy links, account selection, and notification handoff. For a real upgrade test, leave a 4.12.x notification in the OS notification center, confirm that the new service worker has activated, and then click it.
 
-- **不等待另一条链路。** 推送注册不随可见性变化。页面通过当前账号的增量同步和 `/notifications` 验证新消息；双方都不探测或等待对方。SW 先显示时，页面不再弹窗或播放音频；页面通过同一个 SW 注册先显示时，SW 用原标签静默更新。用同注册下的本地事件锁避免同时创建两条通知。后台多账号合并规则不变。
-- **每次推送都生成或更新可见通知。** 旧版提交 `906afeeb` 保留 `events_only: true`，避免网关主动发送只用于更新计数的推送。参考 `2d88dd04`，收到无法解析或无法匹配的推送仍调用 `showNotification`，不因页面可见、只更新角标或收到重复事件就跳过。加密消息始终不显示正文。
-- **缺少可靠标识时不猜。** 有可用推送时，邀请和无法匹配到事件的计数由 SW 处理；关闭 `clickRouting` 或不支持 Web Locks 时，页面不会另行显示无法协调的推送提醒。若网关没有透传 `recipient`，或锁或系统通知 API 不可用，不能保证完全去重。正在看消息所在房间时页面不主动提醒，但收到的推送仍可能由 SW 显示。
-- **接受划掉后再次弹出的边界。** 页面先显示且通知仍在时，SW 静默更新同一个 `tag`，不新建第二条通知中心记录；系统是否仍会再显示一次横幅，需要真机确认。如果用户在迟到的推送抵达前已经划掉页面通知，SW 会正常显示新通知。这是有意保留的行为：不为此增加等待，也不为了去重而跳过收到的推送。
-- **未启用或没有可用推送时**，页面仍能提醒。只有未读计数时，保留失焦窗口的通用提示，点击进入通知收件箱。
-- 自动测试覆盖页面先到、SW 先到、并发、账号隔离和重复推送必须静默更新。真实浏览器和网关仍需用两个账号确认系统提示音和 `userVisibleOnly` 兜底行为。
+## Desktop Notifications and Background Web Push
 
-## 应用角标与已读清理
+- **Neither path waits for the other.** Push registrations remain stable regardless of page visibility. The page matches current-account incremental sync events against `/notifications`. If the service worker shows the notification first, the page does not show another popup or play a sound. If the page shows it first through the same service-worker registration, the worker silently updates the original tag. A local event lock scoped to that registration prevents concurrent duplicate creation. Background grouping across accounts still works as described above.
+- **Every push creates or updates a visible notification.** As in `906afeeb`, `events_only: true` avoids pushes intended only to update counts. As in `2d88dd04`, the worker calls `showNotification` even if a received push cannot be parsed or matched. Page visibility, a badge update, or a duplicate event is not a reason to skip it. Encrypted messages never show the body.
+- **Do not guess when identifiers are missing.** With working background push, the service worker handles invitations and counts that the page cannot match to events. When `clickRouting` is off or Web Locks are unavailable, the page does not display an extra alert it cannot coordinate with push. Full deduplication is not guaranteed if the gateway drops `recipient` or locks or OS notification APIs are unavailable. A focused page already showing the room does not alert on its own, but the service worker may still display a received push.
+- **A late push can reappear after dismissal.** If the page notification is still visible, a same-tag silent update keeps a single record in the notification center. Whether the OS shows a second banner still needs real-device testing. If the user dismisses the notification before the push arrives, the worker displays a new one. This is intentional: do not delay delivery or skip a received push to prevent it.
+- **When background push is disabled or unavailable,** the page can still notify. If only an unread count is available, a generic alert from an unfocused window opens the notification inbox.
+- Automated tests cover both arrival orders, concurrency, account isolation, and silent updates for duplicates. Use two accounts with real browsers and the live gateway to verify system sounds and whether the browser generates a `userVisibleOnly` fallback alert.
 
-- 支持 Badging API 时，应用图标显示**最近使用账号**的房间和线程未读通知总数，不跨账号合计。归零时清除；较早使用的账号不能用自己的计数覆盖角标。不支持角标的浏览器仍正常显示及清理通知。应用完全关闭时，不用 Web Push 的计数来更新角标。
-- 当前账号完成一次同步后，如果原始房间和线程未读通知从有到无，Cinny 清理该账号在本轮同步收到之前显示的消息通知。此判断不使用过滤掉静音房间的界面计数。不处理邀请、缺少收件人或事件标识的推送，以及没有清理元数据的旧通知。清理标记只记录通知类别和本地显示时间，不保存正文。
-- 一条合并通知仍有其他收件人时，保留原标签并静默更新账号数量和点击目标，不关闭其他账号的提醒。没有安全办法更新时（例如通知正在被另一条推送修改），宁可保留这条通知。已经关闭应用时，须等账号再次同步确认归零才可能清理；这不是由推送网关直接触发的动作。
-- 真机验收：让 A/B 收到同一条合并通知，用另一设备读完 A 的房间和线程通知，确认同步后只剩 B；再读完 B，确认清除。另测切换最近使用账号、静音房间、关闭支持角标的 PWA、未知收件人的老推送和在途新消息。自动测试只覆盖选择、边界及更新逻辑，未观察真实操作系统通知界面。
+## App Badges and Read Cleanup
 
-## 手动联调记录
+- Where the Badging API is supported, the app icon shows total unread room and thread notifications for the **most recently used account** only. Zero clears the badge; another account's older tab must not overwrite it. Browsers without badging still display and clear notifications. When the app is fully closed, Web Push counts do not update the badge.
+- After a sync, if raw room and thread unread notification counts go from nonzero to zero, Cinny clears that account's message notifications shown before the sync response arrived. This uses raw counts, not UI counts filtered by mute settings. It leaves invitations, pushes missing recipients or event IDs, and old notifications without cleanup metadata alone. Cleanup metadata records only the notification category and local display time, not the body.
+- If a grouped notification still has other recipients, keep its tag and silently update its recipient count and click target. If it cannot be updated safely, such as while another push is modifying it, leave it in place. If the app is closed, cleanup waits for a later account sync that confirms the counts reached zero. The push gateway does not trigger cleanup directly.
+- On a real device, send A and B one grouped notification. Read A's room and thread notifications on another device, then confirm that only B remains after sync. Read B's notifications and confirm that the alert clears. Also test switching the most recently used account, muted rooms, closing an installed PWA with badging support, old pushes without a recipient, and in-flight messages. Automated tests cover selection, cutoff times, and update logic, not the actual OS notification UI.
 
-使用现有 Sygnal 网关，订阅、后台通知接收、普通消息正文和贴纸文字说明均已验证通过。
+## Manual Gateway Test Results
 
-贴纸最初没有通知，是接收方 homeserver 的推送规则未匹配明文 `m.sticker`。调整规则后复测通过，不需更改客户端。如果文字消息能收到而贴纸没有通知，先检查接收方的推送规则和房间通知设置，再到 Sygnal 日志按事件 ID 确认是否收到 `/notify`。聊天时间线中的原始事件不能证明 homeserver 已转发推送。通知只显示贴纸文字说明，不显示贴纸图片。
+Subscription, background delivery, ordinary message text, and sticker descriptions were verified with the existing Sygnal gateway.
 
-## 订阅、修复与关闭
+Stickers initially failed to notify because the receiving homeserver's push rules did not match unencrypted `m.sticker` events. Updating the rules fixed delivery without a client change. If ordinary messages arrive but stickers do not, check the receiver's push rules and room notification settings first. Then use the event ID to verify that Sygnal received the `/notify` request. Seeing the original event in the timeline does not prove that the homeserver forwarded a push. Cinny shows sticker descriptions, not sticker images.
 
-- **关闭后台推送：**仅删除当前账号在此浏览器登记的 Web Push 推送器；即使浏览器订阅已失效，也可清理已记录的旧推送键。不取消共享的浏览器订阅。
-- **Repair：**浏览器订阅消失时，创建订阅并重新绑定当前账号；可用的共享订阅直接复用。若仍存在过期或使用旧 VAPID 公钥的订阅，要使用 Recreate。服务端推送器被删除后不会静默注册回来；可在设置中确认修复。
-- **Recreate：**确认后才可替换浏览器订阅。有其他本地账号时，不取消仍存在的共享订阅；可先尝试 Repair。先确认新推送器注册成功，再删除旧推送键；部分失败会保留失败项，可重试。
-- **Reset All：**确认后清除当前账号在 homeserver 上的全部推送器，包括邮件和其他设备；不动其他 Matrix 账号，不取消浏览器订阅。如果部分失败，会提示失败数量，再次重置会读取仍存在的推送器。
-- **退出账号：**在撤销会话前尝试清除当前账号、当前浏览器的 Web Push 推送器，不移除邮件或其他设备。失败不阻止退出；仅这个账号的本地推送记录会被清除。
+## Subscriptions, Repair, and Disabling Push
 
-新流程尚需在真实 homeserver 手动复测：确认 A/B 共用订阅时关 A 不影响 B；检测已丢失的浏览器订阅后用 Repair 恢复；有 B 的时候 Recreate 不得取消订阅；退出 A 后 B 仍能收；仅用测试账号验证 Reset All（包含邮件和其他设备）及模拟部分失败。
+- **Disable Background Notifications:** Remove only the current account's Web Push registration for this browser. Previously recorded push keys can be removed even if the browser subscription has expired. Do not cancel the shared browser subscription.
+- **Repair:** If the browser subscription is missing, create one and register it for the current account. Reuse a working shared subscription. Use Recreate if an expired subscription or one made with a different VAPID key still exists. If the homeserver removed the pusher, Cinny does not silently recreate it; the user can confirm Repair in settings.
+- **Recreate:** Replace the browser subscription only after confirmation. Do not cancel a subscription that may be shared with other local accounts; try Repair first. Register the new pusher before removing old push keys. Keep failed removals for retry.
+- **Reset All:** After confirmation, remove every pusher registered for the current account on its homeserver, including email and other devices. Do not affect other Matrix accounts or cancel the browser subscription. Report the number of failures after a partial reset. A retry reads the registrations that still exist.
+- **Sign out:** Before revoking the session, try to remove the Web Push pusher for the current account and browser, leaving email and other devices alone. Cleanup failure does not block sign-out. Remove only that account's local push records.
 
-## 4.12.x 原地升级
+Still to test on a real homeserver: disabling A must not affect B on a shared subscription; Repair must recover a lost subscription; Recreate must not cancel the shared subscription while B is signed in; and B must still receive pushes after A signs out. Use test accounts only to verify Reset All for email and other devices and to simulate partial failure.
 
-- 只在识别出旧版单账号会话时把全局 `settings` 并入该账号的设置。`useInAppNotifications` 对应 **Desktop Notifications**（`showNotifications`），`roomAvatars` 对应 `roomListShowAvatar`；已有的新字段优先，包括显式关闭。其他同名偏好（例如提示音）保留，缺项采用上游默认值。旧全局记录在成功保存后移除；没有可确认的旧账号时，不把它分配给第一个打开的账号。已由早期 5.x 写入账号记录的旧字段也会就地转换。
-- 旧 `usePushNotifications` 不作为新版设置存储。迁移旧会话时先为原设备记录旧 opt-in、订阅地址和 `p256dh`，再迁移普通设置；不会用桌面通知开关推断 Web Push 已启用。
-- 同一浏览器和站点升级：如果当前账号在 homeserver 上的推送器仍与浏览器订阅一致，新版直接沿用，无需重新开启。
-- 如果旧版在前台临时移除了推送器，新版进入原账号时会尝试补回。它只使用旧版明确开启过推送的账号，并要求浏览器通知权限、订阅地址、订阅公钥和 VAPID 公钥仍匹配。此过程不弹授权、不创建新的浏览器订阅。
-- 本地的自动测试及隔离 Chromium 模拟存储已验证设置只迁给旧账号、保留已有新值并可重复加载。真实 4.12.x 原地升级仍待验收：验证已有推送器和旧版前台临时移除推送器两种情况。再测试未开启过推送的旧账号、已撤销浏览器权限、已切换 VAPID 及进入另一个账号时不触发自动注册。迁移成功后关闭并重新加载，确认不会重新注册。
+## In-Place Upgrade from 4.12.x
 
-已有订阅若使用不同 VAPID 公钥，不会被静默替换；同域升级联调请用独立浏览器配置，避免影响在用的订阅。
+- Merge global `settings` into per-account settings only when the old single-account session can be identified. Map `useInAppNotifications` to **Desktop Notifications** (`showNotifications`) and `roomAvatars` to `roomListShowAvatar`. Prefer existing new values, including `false`. Preserve other same-named preferences, such as notification sounds, and fill missing settings with upstream defaults. Remove the old global record only after saving successfully. If the old account cannot be identified, do not assign its settings to the first account opened. Convert legacy field names already stored by early 5.x versions in per-account records as well.
+- Do not store `usePushNotifications` as a new setting. Before migrating ordinary preferences, record the original device's legacy opt-in, subscription endpoint, and `p256dh`. Do not infer Web Push opt-in from the desktop notification switch.
+- When upgrading on the same browser and site, reuse the account's existing homeserver pusher if it still matches the browser subscription. No re-enabling is needed.
+- If the old client temporarily removed the pusher while in the foreground, the new client can restore it when the original account opens. This requires an explicit old opt-in, granted browser notification permission, and matching subscription endpoint, `p256dh`, and VAPID public key. It does not prompt for permission or create a new browser subscription.
+- Automated tests and simulated storage in an isolated Chromium profile verified that settings migrate only to the legacy account, preserve existing new values, and are not duplicated on reload. Real 4.12.x in-place upgrades still need testing with both an existing pusher and a pusher temporarily removed in the foreground. Also verify that no registration occurs if the legacy account never enabled push, browser permission was revoked, the VAPID key changed, or a different account opens. After migration succeeds, close and reload the app to check that it does not register again.
+
+An existing subscription made with a different VAPID public key is not silently replaced. Use an isolated browser profile when testing same-origin upgrades to avoid affecting active subscriptions.
