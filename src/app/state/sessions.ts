@@ -19,24 +19,31 @@ import {
 } from '../../client/sessions';
 import { getLocalStorageItem, setLocalStorageItem } from '../../client/localStorage';
 import { rememberLegacyWebPush } from '../../client/legacyWebPush';
+import { migrateLegacySettings } from './settingsStore';
 
 const baseSessionsAtom = atomWithLocalStorage<Sessions>(
   CLIENT_SESSIONS_STORE_KEY,
   (key) => {
-    const defaultSessions: Sessions = [];
-    const sessions = getLocalStorageItem(key, defaultSessions);
-
-    // Before multi account support session was stored
-    // as multiple item in local storage.
-    // So we need these migration code.
+    const sessions = getLocalStorageItem<Sessions>(key, []) ?? [];
     const fallbackSession = getFallbackSession();
-    if (fallbackSession) {
+    if (!fallbackSession) return sessions;
+
+    // Do not replace a newer login or add a second copy after an interrupted migration.
+    const existing = sessions.find((session) => session.userId === fallbackSession.userId);
+    if (
+      !existing ||
+      (existing.baseUrl === fallbackSession.baseUrl &&
+        existing.deviceId === fallbackSession.deviceId)
+    ) {
+      // Capture the opt-in for the original device before consuming the global settings.
       rememberLegacyWebPush(fallbackSession);
-      sessions.push(fallbackSession);
-      setLocalStorageItem(key, sessions);
-      removeFallbackSession();
     }
-    return sessions;
+    migrateLegacySettings(window.localStorage, fallbackSession.userId);
+
+    const migrated = existing ? sessions : [...sessions, fallbackSession];
+    if (!existing) setLocalStorageItem(key, migrated);
+    removeFallbackSession();
+    return migrated;
   },
   (key, value) => {
     setLocalStorageItem(key, value);

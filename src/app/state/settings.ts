@@ -9,7 +9,8 @@ Please see LICENSE file in root of repository for full details.
 
 import { WritableAtom } from 'jotai';
 import { atomWithLocalStorage } from './utils/atomWithLocalStorage';
-import { getLocalStorageItem, setLocalStorageItem } from '../../client/localStorage';
+import { setLocalStorageItem } from '../../client/localStorage';
+import { getSettingsStoreKey, readUserSettings } from './settingsStore';
 
 export type DateFormat =
   | 'D MMM YYYY'
@@ -97,25 +98,12 @@ const defaultSettings: Settings = {
   developerTools: false,
 };
 
-const STORAGE_KEY = 'settings';
-const getStoreKey = (userId: string): string => `${STORAGE_KEY}${userId}`;
-
 export type SettingsAtom = WritableAtom<Settings, [Settings], void>;
 
 export const makeSettingsAtom = (userId: string): SettingsAtom => {
   const settingsAtom = atomWithLocalStorage<Settings>(
-    getStoreKey(userId),
-    (key) => {
-      // migrate from settings item without username postfix
-      const migrateSettings = getLocalStorageItem<Settings>(STORAGE_KEY, defaultSettings);
-      if (migrateSettings !== defaultSettings) {
-        setLocalStorageItem(key, migrateSettings);
-        localStorage.removeItem(STORAGE_KEY);
-      }
-      // end of migration
-
-      return getLocalStorageItem<Settings>(key, migrateSettings);
-    },
+    getSettingsStoreKey(userId),
+    () => ({ ...defaultSettings, ...readUserSettings(window.localStorage, userId) }),
     (key, settings) => {
       setLocalStorageItem(key, settings);
     }
@@ -125,5 +113,5 @@ export const makeSettingsAtom = (userId: string): SettingsAtom => {
 };
 
 export const clearSettingsStore = (userId: string) => {
-  localStorage.removeItem(getStoreKey(userId));
+  localStorage.removeItem(getSettingsStoreKey(userId));
 };
