@@ -2,36 +2,55 @@
 
 目标：以新版上游的 SDK、账号、路由和时间线为基础，移植 [`AGENTS.md`](AGENTS.md) 中仍有差异的行为，尤其是 Sygnal Web Push。
 
-**进度：**已在 `port/web-push-v5` 的独立 worktree（`../cinny-web-push-v5`）开始第一阶段：可选网关配置、按账号注册/关闭推送、Service Worker 接收和账号选择页回退。移植分支已沿用现有 Fork 的 Sygnal 网关、应用 ID 和 VAPID 公钥，不需要新部署网关；联调仍用测试账号及独立测试域名或浏览器配置。已支持原账号直接沿用匹配的旧推送订阅；若旧版在前台临时删除注册，会在旧授权和订阅仍匹配时自动补回。已恢复后台 Web Push 的普通消息、贴纸和邀请预览；加密消息继续使用通用提示。现有 Sygnal 网关的基础手动联调已通过（见下方验收记录）。已实现订阅失效后的修复、单账号下安全重建、仅关闭当前浏览器的推送、退出清理和清除当前账号的全部推送器；新增生命周期场景待真实账号联调。应用内桌面通知正文、其余旧设置迁移、精确跳转及去重仍待完成；当前 `dev` 不包含这些代码。
+**进度：**Web Push 的后台通知、订阅生命周期和设置界面已移植到独立 worktree `../cinny-web-push-v5` 的 `port/web-push-v5`。沿用现有 Sygnal 网关、应用 ID 和 VAPID 公钥，无需另建网关。代码已在本地拆分提交，未合并到 `dev`，未推送：
+
+- `01418ad2`：网关配置、后台通知预览和点击后回退到账号选择页。
+- `b955316d`：按账号注册和关闭、旧订阅复用、Repair、Recreate、退出清理和 Reset All。
+- `2ed424f1`：通知设置控件、页面底部的独立 Danger Zone 和旧版确认弹窗布局。
+- `29d37960`：网关联调和操作步骤，见移植分支 `docs/web-push.md`。
+- `1160a418`：按收件账号精确跳转、同事件且同预览的后台通知合并，以及合并通知的账号选择。
+- `3304bb54`：统一通知设置、Danger Zone 和失败提示的英文文案。
+- `bec00545`：记录点击路由、通知合并和现网验收步骤。
+
+已通过生产构建和自动测试，以及现有网关的基础手动联调。点击精确跳转和后台通知合并已实现，默认不写入收件账号字段，仍待现网验收。原地升级与多账号生命周期仍需真实账号回归；前后台去重、桌面通知正文、角标清理及其余旧设置迁移尚未完成。
 
 ## 调研基线
 
-- Fork `dev` / `origin/dev`：`912095b7`（4.12.8）；最新 `upstream/dev`：[`9383ed07` / v5.0.1](https://github.com/cinnyapp/cinny/releases/tag/v5.0.1)；共同祖先：`1e6412ed`。重新开工时先 fetch 并确认这些引用是否仍适用。
+- 调研时 Fork `dev` / `origin/dev`：`912095b7`（4.12.8）；移植基线 `upstream/dev`：[`9383ed07` / v5.0.1](https://github.com/cinnyapp/cinny/releases/tag/v5.0.1)；共同祖先：`1e6412ed`。重新开工时先 fetch 并确认这些引用是否仍适用。
 - `git merge-tree --write-tree HEAD upstream/dev` 模拟直接合并，发现 **23 个冲突文件**：17 个内容冲突、6 个修改/删除冲突。`src/sw.ts`、配置类型和设置虽然能自动合并，但仍有跨账号、权限和运行时兼容问题。
 - 已在独立临时目录验证原版上游，使用 `.node-version` 的 **Node 24.13.1**：`npm ci` 和 `npm run build` 通过，最终产物有 `dist/sw.js`；`npm run typecheck` 有 **17 条既有诊断**，包括已移除的 `useMatrixClient` 导入、`UploadContent` 的 `Blob` 无 `name` 等。迁移 PR 不得新增诊断；既有错误单独修复并在发版前使类型检查通过。不应把构建成功当作类型检查成功。
 
 ## P0：建立迁移分支与基线
 
-- [ ] 保留现有 `dev`，创建回退引用；先在基于上游 `9383ed07` 的独立 worktree 上按功能重做补丁，不批量 cherry-pick fork 的历史提交。`git diff upstream/dev...dev` 用作功能清单，不直接套用 diff。若最终通过 PR 向 `dev` 保留连续历史，在集成分支上做一次显式上游合并，以验证过的移植结果解决冲突；不要 force-push `dev`。
-- [ ] 采用上游 `package.json`、锁文件、Node 24.13.1、TypeScript 6 和 `neurone@0.0.9`；只为确实需要的功能补依赖，不搬回 `matrix-js-sdk`、旧 Slate 或整份 fork 锁文件。拆分提交：基线/配置 → 推送订阅与迁移 → SW/路由 → UI 与在线状态。
+- [x] 在基于上游 `9383ed07` 的独立 worktree 上按功能移植 Web Push 并拆分提交。用 `git diff upstream/dev...dev` 核对功能，不直接套用 diff，也不批量 cherry-pick fork 历史。
+- [x] Web Push 移植沿用上游 `package.json`、锁文件、Node 24.13.1、TypeScript 6 和 `neurone@0.0.9`，未搬回 `matrix-js-sdk`、旧 Slate 或 fork 锁文件。
+- [ ] 集成前保留现有 `dev` 并创建回退引用。若最终通过 PR 向 `dev` 保留连续历史，在集成分支上做一次显式上游合并，以验证过的移植结果解决冲突；不要 force-push `dev`。
 - [ ] 保留 `.github/pull.yml` 的同步意图，迁移期间评估是否暂停自动同步；保留 fork 现有的 CI 删减，不自动启用上游部署。构建检查和部署权限分开处理。
 
 ## P0：重做 Web Push 注册、账号隔离和旧数据迁移
 
-- [ ] 在 `config.json` 与 `useClientConfig.ts` 增加可选 `pushNotificationDetails`，保留上游其他配置。缺少网关 URL、VAPID 公钥、应用 ID 或浏览器不支持相关 API 时，只禁用 Web Push，不影响应用内通知或邮件。
-- [ ] 参考上游 `src/app/features/settings/notifications/SystemNotification.tsx` 和 `src/app/hooks/useEmailNotifications.ts`：用 `useClient()` 取得当前 `ct`，通过 `ct.requestAuthJSON` 调用 `neurone/lib/api/matrix/client/v3/pushers` 的 `getPushers` / `postPushersSet`，用 `parseMatrixResp` 检查结果。不要移植旧 `togglePush` Service Worker 消息或把 token 交给它注册推送；仅在 homeserver 确认后更新设置，并显示可重试错误。
-- [ ] 将浏览器订阅和账号的 Matrix pusher 分开：每个 Service Worker 注册最多只有一个当前 PushManager 订阅；应用登记按会话（homeserver、`userId`、`deviceId`）区分。Sygnal Web Push 用 `p256dh` 作为 `pushkey`，`data` 至少提供 `endpoint` 和 `auth`。多账号共用同一订阅时，注册使用 `append: true`；按 Matrix 规范，旧代码的 `append: false` 可能删除同 homeserver 上其他账号的同键 pusher。普通关闭只删当前账号对应的 `app_id` / `pushkey`（`kind: null`），不取消其他账号依赖的浏览器订阅。
-- [ ] 先在测试 Sygnal 验证实际 payload，再定账号路由。Matrix Push Gateway 请求没有保证提供收件账号；不要拿 `sender`、房间 ID 或当前活动账号猜收件人。维护中的 Sygnal Web Push 实现支持通过 `data.default_payload` 合入自定义字段，优先验证使用每会话不透明标识并在浏览器本地映射到账号。上游 SW 无法读取页面的 `localStorage`；如果 SW 需要读取映射，用同源 IndexedDB，不存 token。无法可靠识别时引导用户选账号或打开通用入口，不在错误账号里定位事件。
-- [ ] 在 `src/app/state/settings.ts` 的按用户存储迁移中保留已存在的新值、补齐新默认值：`roomAvatars → roomListShowAvatar`，`useInAppNotifications → showNotifications`（没有旧 fork 字段时保留原 `showNotifications`，包括显式 `false`）。旧 `usePushNotifications` 和全局 `webPushSubscription` 只可归属给确认的 4.12.x 原账号；验证浏览器真实订阅与 homeserver pusher 后才认定启用。无法确认则要求该账号重新授权/注册，不沿用到后来选中的账号。迁移须可重复执行、不中途丢设置。
-- [x] 实现失效订阅、重建与退出流程：支持 Repair；有多个本地账号时阻止替换现有共享订阅。新推送器注册成功后清理旧推送键，保留失败项供重试；退出仅尝试清理当前账号的本浏览器推送器。另有「重置当前账号的全部推送器」，明确会影响邮件和其他设备并报告部分失败。真实账号回归见验收。
-- [ ] 不把旧 `useAppVisibility` 的每次显隐增删 pusher 搬回来；它在多标签页和切后台时有竞态。优先让已启用 Web Push 的账号使用稳定注册，统一通知去重和前后台显示策略。以账号及事件 ID 做匹配，计数回退不应伪造事件 ID；验证 `userVisibleOnly` 下浏览器不会因为静默处理而产生兜底通知。先实现「不重复、不丢后台消息」，再恢复仅在合适前台场景显示正文/播放声音。
+- [x] 在 `config.json` 与 `useClientConfig.ts` 增加可选 `pushNotificationDetails`，保留上游其他配置。网关配置缺失、不完整或浏览器不支持相关 API 时，不开放 Web Push 注册，不影响其他通知设置。
+- [x] 通过当前 `ct.requestAuthJSON` 调用 `neurone` 的 `getPushers` / `postPushersSet` 并检查结果。设置反映 homeserver 的注册状态，失败可重试；不将 token 交给 Service Worker 注册推送，也未移植旧 `togglePush` 消息。
+- [x] 分离浏览器订阅和 Matrix pusher：本地登记按浏览器作用域及会话（homeserver、`userId`、`deviceId`）区分。用 `p256dh` 作 `pushkey`，提供 `endpoint`、`auth`，并使用 `append: true`。普通关闭只删除当前账号对应的 `app_id` / `pushkey`（`kind: null`），不取消浏览器共享订阅。
+- [x] 用 pusher 的 `data.default_payload` 携带 `recipient`（完整 Matrix 用户 ID）。以 `(recipient, room_id, event_id)` 定位，页面只在 `userId` 唯一匹配已登录会话时自动跳转，不另建 UUID 映射。收件人缺失、账号已退出或匹配不唯一时回到选择页，不按 `sender`、房间或当前活动账号猜测。精确路由由 `pushNotificationDetails.clickRouting` 控制，默认关闭。
+- [ ] 在隔离部署开启 `clickRouting`，用两个账号共用浏览器订阅，验证现有 Sygnal 能分别透传正确的 `recipient`；通过后再考虑上线启用。验证步骤见移植分支 `docs/web-push.md`。
+- [x] 复用 4.12.x 的原浏览器订阅。服务端推送器仍匹配时无需重新开启；若旧版因应用在前台而临时删除推送器，仅为捕获到的原账号和设备补回，并要求旧版明确开启过推送、通知权限仍有效，且订阅地址、`p256dh` 和 VAPID 公钥均匹配。不弹授权、不创建新订阅，不把旧授权移给其他账号。
+- [ ] 迁移其余按用户设置：`roomAvatars → roomListShowAvatar`、`useInAppNotifications → showNotifications`。保留已存在的新值（含显式 `false`），补齐默认值，确保迁移可重复执行。
+- [x] 支持失效订阅 Repair，重建前确认，有其他本地账号时阻止替换现有共享订阅。新注册成功后再清理旧推送键，保留失败项供重试。退出时尝试清理当前账号在此浏览器的推送器，失败不阻止退出。
+- [x] 通知设置的 System 区保留后台推送开关和 Repair；页面底部恢复独立 Danger Zone 卡片布局。Recreate 和 Reset All 均需确认；Reset All 仅清除当前账号的全部推送器（包括邮件和其他设备），并报告部分失败。真实账号回归见验收。
+- [x] 统一应用内通知文案：设置使用 Background Notifications、Desktop Notifications 和 Email Notifications；Danger Zone 卡片和确认弹窗用同一标题，明确重置也影响邮件和其他设备；错误提示避免 `pusher` 等内部术语。合并通知的账号选择页使用 Open Notification。
+- [x] 保持启用账号的 pusher 稳定注册，不在应用显隐时增删，不移植旧 `useAppVisibility` 的行为。
+- [x] 在浏览器合并同一房间、同一事件、且预览一致的后台 Web Push；只更新仍在显示的通知。收件账号直接记录在 `Notification.data`，不另建映射；缺少事件坐标、预览不同或无法串行更新时保持独立。
+- [ ] 统一前后台通知显示和去重。按账号及事件 ID 匹配，计数回退不伪造事件 ID；验证 `userVisibleOnly` 下静默处理不会触发浏览器兜底通知。先实现「不重复、不丢后台消息」，再恢复仅在合适前台场景显示正文/播放声音。
 
 ## P0：在上游 Service Worker 上实现通知和账号路由
 
-- [ ] 保留 `src/sw.ts` 与 `src/app/hooks/sw/useSessionRequest.ts` 的上游媒体会话协议（按请求来源和页面获取凭据）。新增独立的 `push` / `notificationclick` 处理器并用 `event.waitUntil`；不要带回 fork 的全局会话缓存、推送数据日志或旧的 `setSession` / `togglePush` 消息处理。复用上游构建设置：`vite.config.js` 当前不注入 precache 清单，不要为了推送引入旧 `workbox-precaching`。
-- [ ] 对测试 Sygnal 的实际 payload 写用例：普通消息、贴纸、加密提示、邀请、缺字段和无效 JSON。加密推送只展示通用提示；通知 data、点击 URL 和日志不带正文或凭据。不要默认启用 `format: event_id_only` 后仍依赖 `type`/`content`；明确 `events_only` 是否过滤仅含未读计数的更新。
-- [ ] 复用 `src/app/pages/AccountSelector.tsx` 与 `pathUtils.ts` 的账号选择和 base/hash URL 处理。通知点击先确定账号，再用 `useRoomNavigate().navigateRoom(roomId, eventId, { replace: true })` 或邀请收件箱路线。热启动优先复用正确账号的窗口；冷启动保留待处理跳转，等账号路由、`ClientRoot` 的 `InitialSyncSplashScreen` 和房间信息就绪。处理账号切换默认回首页覆盖跳转的问题。旧 `/to/…` 通知可保留兼容入口，不沿用 `window.history.pushState('/', …)` 的根路径假设（也不应以实际存在父空间或 DM 为就绪条件）。
-- [ ] 保留上游 `RoomTimeline`、`useJumpHandlers` 和 `Timeline` / `ThreadTimeline` 的上下文加载：不搬回 `roomInitialSync`，不恢复已删除的 `useRoomEventReaders.ts`。测试主时间线、线程、较旧事件以及房间已退出/事件不可达时的收件箱回退；禁止无限等待。
+- [x] 保留上游媒体会话协议和 SW 构建设置；新增独立的 `push` / `notificationclick` 处理器并用 `event.waitUntil`。未带回旧全局会话缓存、推送日志、`setSession` / `togglePush` 或 `workbox-precaching`。
+- [x] 后台通知支持普通消息纯文本、贴纸说明和邀请；加密消息不显示正文；未知事件、无效 JSON 或没有可预览的内容时回退为通用提示。点击数据只含通知类型和经验证的路由字段，不包含正文或凭据。注册不使用 `format: event_id_only`，并传入 `events_only: true`；收到仅含未读计数的 payload 时仍能回退为通用提示。
+- [x] 点击缺少收件账号信息的通知时，打开或聚焦 Service Worker 作用域下的账号选择页，不猜收件账号。已用构建后的 SW 自动测试打开和聚焦分支；真实浏览器路由验收仍待覆盖。
+- [x] 热启动只在目标账号的窗口执行跳转；冷启动通过短期、一次性的 IndexedDB 记录把目标交给账号选择页。选定已登录账号并通过 `ClientRoot` 的初始同步界面后，复用 `useRoomNavigate` 打开房间或事件，或打开邀请/通知收件箱。保留上游 `RoomTimeline`、`useJumpHandlers` 和 `ThreadTimeline` 的上下文加载，不搬回旧 SDK API。
+- [x] 点击合并通知时只展示实际收到通知且仍登录的账号，剩一个则直接打开；没有匹配账号时回到普通选择页。
+- [ ] 验收真实系统通知的合并和静默更新、窗口复用、冷启动、PWA、hash/子目录、主时间线、线程、旧消息和无权读取时的回退；评估是否保留旧 `/to/…` 通知入口。
 - [ ] 复用上游 `ClientNonUIFeatures.tsx` 的 `roomToNotificationsAtom` / 线程计数和 `tryNotify`。上游当前消息提醒只有汇总计数，精确正文和事件跳转需要从同步/时间线验证可用的事件级来源；没有可靠匹配时保留通用提醒和收件箱。角标 API 做存在性和 Promise 错误处理；未读清零只关闭对应账号的通知，不能从一个标签页清掉其他账号的通知。定义源级应用角标采用活跃账号还是多账号合计，不影响账号级通知清理。
 
 ## P1：移植剩余差异
@@ -42,6 +61,15 @@
 
 ## 验收与上线
 
+### 已通过：自动检查（截至 `29d37960`）
+
+- [x] 使用 Node 24.13.1 完成生产构建，`node --test tests/web-push*.test.mjs` 的 **14 项测试**通过。覆盖配置、旧订阅匹配、推送器增删、重建保护与失败保留、各类预览和构建后 SW 的点击回退。
+- [x] 本轮改动的 ESLint、Prettier 和 `git diff --check` 通过。类型检查诊断与上游基线相同，仍有 17 条既有错误，不能视为已通过类型检查。
+
+### 已通过：点击跳转与通知合并本地验证（截至 `bec00545`）
+
+- [x] 生产构建和 **20 项** Web Push 自动测试通过，类型检查无新增诊断。构建后的 SW 模拟测试覆盖并发合并与不合并条件。隔离 Chromium 用模拟会话验证了冷启动、合并通知只列实际收件账号、只剩一个账号时自动打开，以及自定义 hash basename。系统通知显示与提示音、实际 Sygnal 透传和 Matrix 事件/线程定位仍待验收。
+
 ### 已通过：现有 Sygnal 网关手动联调
 
 - [x] 浏览器能正常订阅，能收到后台 Web Push，并显示普通消息正文。
@@ -49,8 +77,9 @@
 
 ### 待覆盖的验收场景
 
-- **4.12.8 原地升级、5.0.1 全新安装：**原会话、设备和已加密历史可用；设置不误分配给其他账号；缺失配置或拒绝权限不影响普通通知、邮件、已认证媒体。
-- **两个账号与多标签页：**同 homeserver 和不同 homeserver 各测一次。A/B 推送互不覆盖；A 前台不压掉 B 的后台推送；关 A 后 B 仍收到；切换账号及未读清零不误跳、不误清；重建或退出的影响符合 UI 提示。
+- **4.12.8 原地升级、5.0.1 全新安装：**分别验证旧推送器仍存在和被前台临时删除两种情况，均无需重新开启；未开启旧推送、已撤销权限、切换 VAPID 或进入其他账号时，不得自动注册。检查原会话、设备、加密历史、普通通知、邮件及认证媒体。
+- **两个账号与多标签页：**同 homeserver 和不同 homeserver 各测一次。A/B 推送互不覆盖，关 A 或退出 A 后 B 仍能收；共享订阅存在时 Recreate 不得取消它。后续去重及路由实现后再验证 A 前台不压掉 B 的后台推送、切换账号及未读清零不误跳或误清。
+- **修复、重建和重置：**验证订阅丢失后 Repair 恢复、单账号可确认重建、订阅失效后仍可关闭，模拟旧推送器清理部分失败并重试。仅用测试账号验证 Reset All（包括邮件和其他设备）和退出清理失败时仍能退出。
 - **浏览器、PWA 与通知路由：**桌面 Chromium、Firefox、Android Chrome、iOS 主屏幕 PWA 至少验证支持与降级。覆盖前台、后台、完全关闭、初始同步、hash 路由及子目录部署；测试普通和加密消息、贴纸、邀请、线程、重复通知及缺失字段。
 - **升级、发布与回退：**`npm ci`、`npm run typecheck`、`npm run lint`、`npm run build` 达标；测试已安装旧 SW 的更新和媒体认证，先在独立测试域用测试账号接现有 Sygnal 网关，再小范围发布。
 
