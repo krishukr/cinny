@@ -1,0 +1,14 @@
+http:
+  bind_addresses: ['0.0.0.0']
+  port: 5000
+
+apps:
+  com.example.cinny.web:
+    type: webpush
+    vapid_private_key: /sygnal/private_key.pem
+    vapid_contact_email: push@example.com
+    allowed_endpoints:
+      - fcm.googleapis.com
+      - updates.push.services.mozilla.com
+      - '*.notify.windows.com'
+      - '*.push.apple.com'

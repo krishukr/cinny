@@ -2,7 +2,7 @@
 
 移植分支的 [`config.json`](../config.json) 默认沿用 Fork 的网关 `sygnal.krishu.moe`、应用 ID `moe.krishu.cinny.web` 和现有 VAPID 公钥。联调可共用此网关，建议使用测试账号和独立测试域名或浏览器配置，避免改动旧版客户端正在使用的订阅。配置网关不会为新用户自动注册；首次使用须手动开启并授权。
 
-自托管可以替换 `pushNotificationDetails`：Sygnal 的 `apps:` 键必须与 `webPushAppID` 一致，其 VAPID 私钥需与配置中的公钥配对。不要将私钥写入 `config.json`。移除此配置只隐藏 Web Push 设置，不会删除 homeserver 上已注册的推送器。
+自托管见 [Sygnal 部署指南](sygnal-setup.md)。Sygnal 的 `apps:` 键必须与 `webPushAppID` 一致，其 VAPID 私钥需与配置中的公钥配对。不要将私钥写入 `config.json`。移除此配置只隐藏 Web Push 设置，不会删除 homeserver 上已注册的推送器。
 
 1. 用 Node 24.13.1 运行 `npm ci`、`npm run build`、`node --test tests/*.test.mjs`。用 HTTPS 部署构建产物；本地开发可使用浏览器认可的 localhost 安全上下文。
 2. 登录账号 A，在 Settings → Notifications → Background Notifications 中启用。浏览器通知权限和 homeserver 注册均成功后，开关才显示启用。
