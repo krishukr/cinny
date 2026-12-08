@@ -12,8 +12,9 @@
 - `3304bb54`：统一通知设置、Danger Zone 和失败提示的英文文案。
 - `bec00545`：记录点击路由、通知合并和现网验收步骤。
 - `717290b2`：恢复用户卡片的 `Last seen`、缺少本地状态时的查询和窗口焦点状态上报。
+- `344596b0`：默认开启通知点击跳转，保留显式关闭选项。
 
-已通过生产构建和自动测试；Web Push 也通过了现有网关的基础手动联调。点击精确跳转和后台通知合并已实现，默认不写入收件账号字段，仍待现网验收。原地升级与多账号生命周期仍需真实账号回归；前后台去重、桌面通知正文、角标清理及其余旧设置迁移尚未完成。
+已通过生产构建和自动测试；Web Push 也通过了现有网关的基础手动联调。点击精确跳转和后台通知合并已实现；有效的 Web Push 配置默认开启点击跳转，仍待现网验收。原地升级与多账号生命周期仍需真实账号回归；前后台去重、桌面通知正文、角标清理及其余旧设置迁移尚未完成。
 
 ## 调研基线
 
@@ -33,8 +34,7 @@
 - [x] 在 `config.json` 与 `useClientConfig.ts` 增加可选 `pushNotificationDetails`，保留上游其他配置。网关配置缺失、不完整或浏览器不支持相关 API 时，不开放 Web Push 注册，不影响其他通知设置。
 - [x] 通过当前 `ct.requestAuthJSON` 调用 `neurone` 的 `getPushers` / `postPushersSet` 并检查结果。设置反映 homeserver 的注册状态，失败可重试；不将 token 交给 Service Worker 注册推送，也未移植旧 `togglePush` 消息。
 - [x] 分离浏览器订阅和 Matrix pusher：本地登记按浏览器作用域及会话（homeserver、`userId`、`deviceId`）区分。用 `p256dh` 作 `pushkey`，提供 `endpoint`、`auth`，并使用 `append: true`。普通关闭只删除当前账号对应的 `app_id` / `pushkey`（`kind: null`），不取消浏览器共享订阅。
-- [x] 用 pusher 的 `data.default_payload` 携带 `recipient`（完整 Matrix 用户 ID）。以 `(recipient, room_id, event_id)` 定位，页面只在 `userId` 唯一匹配已登录会话时自动跳转，不另建 UUID 映射。收件人缺失、账号已退出或匹配不唯一时回到选择页，不按 `sender`、房间或当前活动账号猜测。精确路由由 `pushNotificationDetails.clickRouting` 控制，默认关闭。
-- [ ] 在隔离部署开启 `clickRouting`，用两个账号共用浏览器订阅，验证现有 Sygnal 能分别透传正确的 `recipient`；通过后再考虑上线启用。验证步骤见移植分支 `docs/web-push.md`。
+- [x] 用 pusher 的 `data.default_payload` 携带 `recipient`（完整 Matrix 用户 ID）。以 `(recipient, room_id, event_id)` 定位，页面只在 `userId` 唯一匹配已登录会话时自动跳转，不另建 UUID 映射。收件人缺失、账号已退出或匹配不唯一时回到选择页，不按 `sender`、房间或当前活动账号猜测。精确路由由 `pushNotificationDetails.clickRouting` 控制，默认开启；显式设为 `false` 则保留后台推送，但点击回到普通账号选择页。
 - [x] 复用 4.12.x 的原浏览器订阅。服务端推送器仍匹配时无需重新开启；若旧版因应用在前台而临时删除推送器，仅为捕获到的原账号和设备补回，并要求旧版明确开启过推送、通知权限仍有效，且订阅地址、`p256dh` 和 VAPID 公钥均匹配。不弹授权、不创建新订阅，不把旧授权移给其他账号。
 - [ ] 迁移其余按用户设置：`roomAvatars → roomListShowAvatar`、`useInAppNotifications → showNotifications`。保留已存在的新值（含显式 `false`），补齐默认值，确保迁移可重复执行。
 - [x] 支持失效订阅 Repair，重建前确认，有其他本地账号时阻止替换现有共享订阅。新注册成功后再清理旧推送键，保留失败项供重试。退出时尝试清理当前账号在此浏览器的推送器，失败不阻止退出。
@@ -59,6 +59,10 @@
 - [ ] **房间 UI：**上游 `roomListShowAvatar` 已覆盖首页、空间、搜索、添加已有房间和共同房间，直接复用。仅在 `src/app/features/add-existing/AddExisting.tsx` 用 `roomToParentsAtom` 和 `getRoomName` 显示直接父空间名称，处理多个父空间、未知名称和窄屏截断。
 - [x] **在线状态：**同步事件保存接收时间，用「接收时间 − 有效毫秒差」换算绝对时间；旧记录缺少接收时间时不猜。用户卡片保留上游状态文本，仅在非在线且时间有效时显示 `Last seen`。卡片缺少本地状态或只有旧缓存时通过 `getStatus` 补查，按 homeserver、账号、设备和目标用户隔离缓存；服务端拒绝查询时不伪造状态，成员列表不逐个请求。下一次 `/sync` 通过 `set_presence` 上报聚焦为 `online`、失焦为 `unavailable`，不覆盖自定义状态消息。
 - [ ] **PWA 与部署：**保留 manifest 的 `orientation: "any"`；核对上游主题背景能否替代 fork 的 body 样式。上游 SW 安装时立即 `skipWaiting()`，不能直接照搬旧的等待 worker 切换提示；若保留刷新提示，需验证页面和 SW 的版本交接。保留 Sygnal 部署文档并核对样例应用 ID、网关 URL、镜像版本和 VAPID 公私钥配对；示例与部署区分，私钥及 `.env` 不进入镜像或 Git（检查 `docs/Dockerfile` 的 `COPY .env`）。
+
+## P2：Web Push 点击路由联调
+
+- [ ] 在隔离部署用默认配置联调：两个账号共用浏览器订阅，验证现有 Sygnal 能分别透传正确的 `recipient`，并测试缺字段回退以及 `clickRouting: false` 关闭跳转。验证步骤见移植分支 `docs/web-push.md`。
 
 ## 验收与上线
 
