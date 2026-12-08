@@ -1,3 +1,12 @@
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
 export const targetFromEvent = (evt: Event, selector: string): Element | undefined => {
   const targets = evt.composedPath() as Element[];
   return targets.find((target) => target.matches?.(selector));
@@ -173,16 +182,16 @@ export type ScrollInfo = {
   scrollable: boolean;
 };
 export const getScrollInfo = (target: HTMLElement): ScrollInfo => ({
-  offsetTop: Math.round(target.offsetTop),
-  top: Math.round(target.scrollTop),
-  height: Math.round(target.scrollHeight),
-  viewHeight: Math.round(target.offsetHeight),
+  offsetTop: target.offsetTop,
+  top: target.scrollTop,
+  height: target.scrollHeight,
+  viewHeight: target.offsetHeight,
   scrollable: target.scrollHeight > target.offsetHeight,
 });
 
 export const scrollToBottom = (scrollEl: HTMLElement, behavior?: 'auto' | 'instant' | 'smooth') => {
   scrollEl.scrollTo({
-    top: Math.round(scrollEl.scrollHeight - scrollEl.offsetHeight),
+    top: scrollEl.scrollHeight - scrollEl.offsetHeight,
     behavior,
   });
 };
@@ -229,19 +238,27 @@ export const syntaxErrorPosition = (error: SyntaxError): number | undefined => {
   return position;
 };
 
+/**
+ * Try to send notification.
+ *
+ * https://stackoverflow.com/questions/29774836/failed-to-construct-notification-illegal-constructor
+ * https://issues.chromium.org/issues/40415865
+ * eslint-disable-next-line no-new
+ * @param notify
+ */
+export const tryNotify = (notify: () => void) => {
+  try {
+    notify();
+  } catch (e) {
+    console.error(e);
+  }
+};
+
 export const notificationPermission = (permission: NotificationPermission) => {
   if ('Notification' in window) {
     return window.Notification.permission === permission;
   }
-  try {
-    // https://stackoverflow.com/questions/29774836/failed-to-construct-notification-illegal-constructor
-    // https://issues.chromium.org/issues/40415865
-    // eslint-disable-next-line no-new
-    new Notification('');
-  } catch {
-    return false;
-  }
-  return true;
+  return false;
 };
 
 export const getMouseEventCords = (event: MouseEvent) => ({

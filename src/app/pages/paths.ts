@@ -1,3 +1,12 @@
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
 export const ROOT_PATH = '/';
 
 export type LoginPathSearchParams = {
@@ -84,9 +93,6 @@ export type InboxNotificationsPathSearchParams = {
 };
 export const INBOX_NOTIFICATIONS_PATH = `/inbox/${_NOTIFICATIONS_PATH}`;
 export const INBOX_INVITES_PATH = `/inbox/${_INVITES_PATH}`;
-
-export const _TO_PATH = '/to';
-export const TO_ROOM_EVENT_PATH = `${_TO_PATH}/:room_id/:event_id?`;
 
 export const SPACE_SETTINGS_PATH = '/space-settings/';
 

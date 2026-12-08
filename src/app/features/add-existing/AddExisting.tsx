@@ -1,9 +1,17 @@
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
 import FocusTrap from 'focus-trap-react';
 import {
   Avatar,
   Box,
   Button,
-  color,
   config,
   Header,
   Icon,
@@ -30,16 +38,14 @@ import React, {
 } from 'react';
 import { useAtomValue } from 'jotai';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Room } from 'matrix-js-sdk';
+import { putStateEvent } from 'neurone/lib/api/matrix/client/v3/rooms';
+import { parseMatrixResp } from 'neurone/lib/matrix-request';
 import { stopPropagation } from '../../utils/keyboard';
 import { useDirects, useRooms, useSpaces } from '../../state/hooks/roomList';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { allRoomsAtom } from '../../state/room-list/roomList';
 import { mDirectAtom } from '../../state/mDirectList';
 import { roomToParentsAtom } from '../../state/room/roomToParents';
-import { useAllJoinedRoomsSet, useGetRoom } from '../../hooks/useGetRoom';
 import { VirtualTile } from '../../components/virtualizer';
-import { getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../utils/room';
 import { RoomAvatar, RoomIcon } from '../../components/room-avatar';
 import { nameInitials } from '../../utils/common';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
@@ -55,8 +61,14 @@ import { StateEvent } from '../../../types/matrix/room';
 import { getViaServers } from '../../plugins/via-servers';
 import { rateLimitedActions } from '../../utils/matrix';
 import { useAlive } from '../../hooks/useAlive';
+import { useClient } from '../../hooks/useClient';
+import { useGetRoomName } from '../../hooks/storage/useGetRoomName';
+import { useRoomHeroes } from '../../hooks/storage/useRoomHeros';
+import { getJoinRoomStateId } from '../../../client/storage/collections';
+import { getPowerLevels } from '../../hooks/usePowerLevels';
+import { useGetRoomAvatar } from '../../hooks/storage/useGetRoomAvatar';
+import { mxcToHttp } from '../../../client/mxcToHttp';
 import { useSetting } from '../../state/hooks/settings';
-import { settingsAtom } from '../../state/settings';
 
 const SEARCH_OPTS: UseAsyncSearchOptions = {
   limit: 500,
@@ -74,35 +86,35 @@ type AddExistingModalProps = {
   requestClose: () => void;
 };
 export function AddExistingModal({ parentId, space, requestClose }: AddExistingModalProps) {
-  const mx = useMatrixClient();
+  const ct = useClient();
   const useAuthentication = useMediaAuthentication();
   const alive = useAlive();
-
-  const [showRoomAvatars] = useSetting(settingsAtom, 'roomAvatars');
+  const [showAvatar] = useSetting('roomListShowAvatar');
 
   const mDirects = useAtomValue(mDirectAtom);
-  const spaces = useSpaces(mx, allRoomsAtom);
-  const rooms = useRooms(mx, allRoomsAtom, mDirects);
-  const directs = useDirects(mx, allRoomsAtom, mDirects);
+  const spaces = useSpaces(ct, allRoomsAtom);
+  const rooms = useRooms(ct, allRoomsAtom, mDirects);
+  const directs = useDirects(ct, allRoomsAtom, mDirects);
   const roomIdToParents = useAtomValue(roomToParentsAtom);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const [selected, setSelected] = useState<string[]>([]);
+  const getRoomHeroes = useRoomHeroes();
+  const getRoomName = useGetRoomName(getRoomHeroes);
+  const getRoomAvatar = useGetRoomAvatar(getRoomHeroes);
 
-  const allRoomsSet = useAllJoinedRoomsSet();
-  const getRoom = useGetRoom(allRoomsSet);
+  const [selected, setSelected] = useState<string[]>([]);
 
   const allItems: string[] = useMemo(() => {
     const rIds = space ? [...spaces] : [...rooms, ...directs];
 
     return rIds
       .filter((rId) => rId !== parentId && !roomIdToParents.get(rId)?.has(parentId))
-      .sort(factoryRoomIdByAtoZ(mx));
-  }, [spaces, rooms, directs, space, parentId, roomIdToParents, mx]);
+      .sort(factoryRoomIdByAtoZ(getRoomName));
+  }, [spaces, rooms, directs, space, parentId, roomIdToParents, getRoomName]);
 
   const getRoomNameStr: SearchItemStrGetter<string> = useCallback(
-    (rId) => getRoom(rId)?.name ?? rId,
-    [getRoom]
+    (rId) => getRoomName(rId) ?? rId,
+    [getRoomName]
   );
 
   const [searchResult, searchRoom, resetSearch] = useAsyncSearch(
@@ -133,25 +145,36 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
     searchRoom(value);
   };
 
-  const [applyState, applyChanges] = useAsyncCallback<undefined, Error, [Room[]]>(
+  const [applyState, applyChanges] = useAsyncCallback<void, Error, [string[]]>(
     useCallback(
       async (selectedRooms) => {
-        await rateLimitedActions(selectedRooms, async (room) => {
-          const via = getViaServers(room);
-
-          await mx.sendStateEvent(
-            parentId,
-            StateEvent.SpaceChild as any,
-            {
-              auto_join: false,
-              suggested: false,
-              via,
-            },
-            room.roomId
+        await rateLimitedActions(selectedRooms, async (roomId) => {
+          const creators = ct.roomToCreators.read.get(roomId);
+          const powerLevelsStateObj = await ct.storage.joinRoomState.read.get(
+            getJoinRoomStateId(roomId, StateEvent.RoomPowerLevels, '')
           );
+          const powerLevels = getPowerLevels(powerLevelsStateObj);
+          const users = (await ct.storage.joinRoomMember.read.queryIndex('roomId', roomId)).map(
+            (m) => m.userId
+          );
+          const via = getViaServers(creators, powerLevels, users);
+
+          const resp = await ct.requestAuthJSON(
+            putStateEvent({
+              pathParams: { roomId: parentId, eventType: StateEvent.SpaceChild, stateKey: roomId },
+              body: {
+                auto_join: false,
+                suggested: false,
+                via,
+              },
+            })
+          );
+
+          const [err] = await parseMatrixResp(resp);
+          return err;
         });
       },
-      [mx, parentId]
+      [ct, parentId]
     )
   );
   const applyingChanges = applyState.status === AsyncStatus.Loading;
@@ -169,8 +192,7 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
   };
 
   const handleApplyChanges = () => {
-    const selectedRooms = selected.map((rId) => getRoom(rId)).filter((room) => room !== undefined);
-    applyChanges(selectedRooms).then(() => {
+    applyChanges([...selected]).then(() => {
       if (alive()) {
         setSelected([]);
         requestClose();
@@ -258,13 +280,19 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
                     >
                       {vItems.map((vItem) => {
                         const roomId = items[vItem.index];
-                        const room = getRoom(roomId);
-                        if (!room) return null;
                         const selectedItem = selected?.includes(roomId);
-                        const dm = mDirects.has(room.roomId);
-                        const parents = [...roomIdToParents.get(roomId) ?? []].map((id) =>
-                          mx.getRoom(id)?.name
-                        )?.join(', ');
+                        const dm = mDirects.has(roomId);
+                        const isSpace = ct.spaceRooms.read.has(roomId);
+
+                        const roomName = getRoomName(roomId) ?? 'Unknown';
+                        const roomAvatar = getRoomAvatar(roomId);
+                        const parentIds = roomIdToParents.get(roomId);
+                        const parentNames =
+                          parentIds &&
+                          Array.from(
+                            parentIds,
+                            (id) => (ct.spaceRooms.read.has(id) && getRoomName(id)) || id
+                          ).join(', ');
 
                         return (
                           <VirtualTile
@@ -282,49 +310,49 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
                               disabled={applyingChanges}
                               aria-pressed={selectedItem}
                               before={
-                                <Avatar size="200" radii={(dm || showRoomAvatars) ? '400' : '300'}>
-                                  {dm || room.isSpaceRoom() || showRoomAvatars ? (
+                                <Avatar size="200" radii={isSpace ? '300' : '400'}>
+                                  {showAvatar || dm || isSpace ? (
                                     <RoomAvatar
-                                      roomId={room.roomId}
+                                      roomId={roomId}
                                       src={
-                                        dm
-                                          ? getDirectRoomAvatarUrl(mx, room, 96, useAuthentication)
-                                          : getRoomAvatarUrl(mx, room, 96, useAuthentication)
+                                        roomAvatar
+                                          ? mxcToHttp(
+                                              ct.session.baseUrl,
+                                              roomAvatar,
+                                              useAuthentication
+                                            ).thumbnail({ width: 96, height: 96, method: 'crop' })
+                                          : undefined
                                       }
-                                      alt={room.name}
+                                      alt={roomName}
                                       renderFallback={() => (
                                         <Text as="span" size="H6">
-                                          {nameInitials(room.name)}
+                                          {nameInitials(roomName)}
                                         </Text>
                                       )}
                                     />
                                   ) : (
                                     <RoomIcon
                                       size="200"
-                                      joinRule={room.getJoinRule()}
-                                      roomType={room.getType()}
+                                      joinRule={ct.roomToJoinRule.read.get(roomId)}
+                                      roomType={ct.roomToType.read.get(roomId)}
                                     />
                                   )}
                                 </Avatar>
                               }
                               after={selectedItem && <Icon size="200" src={Icons.Check} />}
                             >
-                              <Box grow={parents ? 'No' : 'Yes'}>
+                              <Box grow="Yes" direction="Column" style={{ minWidth: 0 }}>
                                 <Text truncate size="T400">
                                   {queryHighlighRegex
-                                    ? highlightText(queryHighlighRegex, [room.name])
-                                    : room.name}
+                                    ? highlightText(queryHighlighRegex, [roomName])
+                                    : roomName}
                                 </Text>
+                                {parentNames && (
+                                  <Text truncate size="T200" priority="300" title={parentNames}>
+                                    {parentNames}
+                                  </Text>
+                                )}
                               </Box>
-                              {parents && <Box grow="Yes" alignSelf="Center">
-                                <Text size="T300" style={{
-                                  paddingTop: "1px",
-                                  textWrap: "nowrap",
-                                  color: color.Secondary.MainLine
-                                }}>
-                                  {`- ${parents}`}
-                                </Text>
-                              </Box>}
                             </MenuItem>
                           </VirtualTile>
                         );

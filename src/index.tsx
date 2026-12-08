@@ -1,84 +1,47 @@
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
+/* eslint-disable import/first */
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { enableMapSet } from 'immer';
 import '@fontsource/inter/variable.css';
 import 'folds/dist/style.css';
-import { color, configClass, varsClass } from 'folds';
+import { configClass, varsClass } from 'folds';
+
+enableMapSet();
 
 import './index.css';
 
 import { trimTrailingSlash } from './app/utils/common';
+import { watchServiceWorkerUpdates } from './app/utils/serviceWorkerUpdate';
 import App from './app/pages/App';
 
 // import i18n (needs to be bundled ;))
 import './app/i18n';
-import { pushSessionToSW } from './sw-session';
-import { getFallbackSession } from './app/state/sessions';
+import { ContainerColor } from './app/styles/ContainerColor.css';
 
-enableMapSet();
+document.documentElement.classList.add(
+  configClass,
+  varsClass,
+  ...ContainerColor({ variant: 'Background' }).split(' ')
+);
 
-document.body.classList.add(configClass, varsClass);
-document.body.style = `background: ${color.Background.Container}`;
-
+// Register Service Worker
 if ('serviceWorker' in navigator) {
-  const isProduction = import.meta.env.MODE === 'production';
-  const swUrl = isProduction
+  const production = import.meta.env.MODE === 'production';
+  const swUrl = production
     ? `${trimTrailingSlash(import.meta.env.BASE_URL)}/sw.js`
     : `/dev-sw.js?dev-sw`;
 
-  const swRegisterOptions: RegistrationOptions = {};
-  if (!isProduction) {
-    swRegisterOptions.type = 'module';
-  }
-
-  const showUpdateAvailablePrompt = (registration: ServiceWorkerRegistration) => {
-    const DONT_SHOW_PROMPT_KEY = 'cinny_dont_show_sw_update_prompt';
-    const userPreference = localStorage.getItem(DONT_SHOW_PROMPT_KEY);
-
-    if (userPreference === 'true') {
-      return;
-    }
-
-    if (window.confirm('A new version of the app is available. Refresh to update?')) {
-      if (registration.waiting) {
-        registration.waiting.postMessage({ type: 'SKIP_WAITING_AND_CLAIM' });
-      } else {
-        window.location.reload();
-      }
-    }
-  };
-
-  const sendSessionToSW = () => {
-    const session = getFallbackSession();
-    pushSessionToSW(session?.baseUrl, session?.accessToken);
-  };
-
-  navigator.serviceWorker.register(swUrl, swRegisterOptions).then((registration) => {
-    registration.onupdatefound = () => {
-      const installingWorker = registration.installing;
-      if (installingWorker) {
-        installingWorker.onstatechange = () => {
-          if (installingWorker.state === 'installed') {
-            if (navigator.serviceWorker.controller) {
-              showUpdateAvailablePrompt(registration);
-            }
-          }
-        };
-      }
-    };
-  }).then(sendSessionToSW);
-  navigator.serviceWorker.ready.then(sendSessionToSW);
-
-  navigator.serviceWorker.addEventListener('message', (event) => {
-    if (!event.data || !event.source) {
-      return;
-    }
-    const { type } = event.data ?? {};
-
-    if (type === 'requestSession') {
-      sendSessionToSW();
-    }
-  });
+  if (production) watchServiceWorkerUpdates(navigator.serviceWorker, window);
+  navigator.serviceWorker.register(swUrl, import.meta.env.DEV ? { type: 'module' } : undefined);
 }
 
 const mountApp = () => {

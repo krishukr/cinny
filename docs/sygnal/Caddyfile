@@ -1,0 +1,8 @@
+sygnal.example.com {
+	handle /_matrix/push/v1/notify {
+		reverse_proxy sygnal:5000
+	}
+	handle {
+		respond 404
+	}
+}

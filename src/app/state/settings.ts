@@ -1,6 +1,17 @@
-import { atom } from 'jotai';
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
 
-const STORAGE_KEY = 'settings';
+Please see LICENSE file in root of repository for full details.
+*/
+
+import { WritableAtom } from 'jotai';
+import { atomWithLocalStorage } from './utils/atomWithLocalStorage';
+import { setLocalStorageItem } from '../../client/localStorage';
+import { getSettingsStoreKey, readUserSettings } from './settingsStore';
+
 export type DateFormat =
   | 'D MMM YYYY'
   | 'DD/MM/YYYY'
@@ -23,26 +34,26 @@ export interface Settings {
   monochromeMode?: boolean;
   isMarkdown: boolean;
   editorToolbar: boolean;
+  threadEditorToolbar: boolean;
   twitterEmoji: boolean;
-  roomAvatars: boolean;
   pageZoom: number;
   hideActivity: boolean;
+  roomListShowAvatar: boolean;
+  roomListByActivity: boolean;
 
   isPeopleDrawer: boolean;
   memberSortFilterIndex: number;
   enterForNewline: boolean;
   messageLayout: MessageLayout;
+  bubbleOwnRight?: boolean;
   messageSpacing: MessageSpacing;
-  hideMembershipEvents: boolean;
-  hideNickAvatarEvents: boolean;
   mediaAutoLoad: boolean;
   urlPreview: boolean;
   encUrlPreview: boolean;
   showHiddenEvents: boolean;
   legacyUsernameColor: boolean;
 
-  usePushNotifications: boolean;
-  useInAppNotifications: boolean;
+  showNotifications: boolean;
   isNotificationSounds: boolean;
 
   hour24Clock: boolean;
@@ -59,26 +70,26 @@ const defaultSettings: Settings = {
   monochromeMode: false,
   isMarkdown: true,
   editorToolbar: false,
+  threadEditorToolbar: false,
   twitterEmoji: false,
-  roomAvatars: false,
   pageZoom: 100,
   hideActivity: false,
+  roomListShowAvatar: false,
+  roomListByActivity: false,
 
   isPeopleDrawer: true,
   memberSortFilterIndex: 0,
   enterForNewline: false,
   messageLayout: 0,
+  bubbleOwnRight: false,
   messageSpacing: '400',
-  hideMembershipEvents: false,
-  hideNickAvatarEvents: true,
   mediaAutoLoad: true,
   urlPreview: true,
   encUrlPreview: false,
   showHiddenEvents: false,
   legacyUsernameColor: false,
 
-  usePushNotifications: false,
-  useInAppNotifications: true,
+  showNotifications: true,
   isNotificationSounds: true,
 
   hour24Clock: false,
@@ -87,24 +98,20 @@ const defaultSettings: Settings = {
   developerTools: false,
 };
 
-export const getSettings = () => {
-  const settings = localStorage.getItem(STORAGE_KEY);
-  if (settings === null) return defaultSettings;
-  return {
-    ...defaultSettings,
-    ...(JSON.parse(settings) as Settings),
-  };
+export type SettingsAtom = WritableAtom<Settings, [Settings], void>;
+
+export const makeSettingsAtom = (userId: string): SettingsAtom => {
+  const settingsAtom = atomWithLocalStorage<Settings>(
+    getSettingsStoreKey(userId),
+    () => ({ ...defaultSettings, ...readUserSettings(window.localStorage, userId) }),
+    (key, settings) => {
+      setLocalStorageItem(key, settings);
+    }
+  );
+
+  return settingsAtom;
 };
 
-export const setSettings = (settings: Settings) => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+export const clearSettingsStore = (userId: string) => {
+  localStorage.removeItem(getSettingsStoreKey(userId));
 };
-
-const baseSettings = atom<Settings>(getSettings());
-export const settingsAtom = atom<Settings, [Settings], undefined>(
-  (get) => get(baseSettings),
-  (get, set, update) => {
-    set(baseSettings, update);
-    setSettings(update);
-  }
-);

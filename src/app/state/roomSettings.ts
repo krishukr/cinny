@@ -1,3 +1,12 @@
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
 import { atom } from 'jotai';
 
 export enum RoomSettingsPage {
@@ -6,10 +15,22 @@ export enum RoomSettingsPage {
   PermissionsPage,
   EmojisStickersPage,
   DeveloperToolsPage,
+  ActivityPage,
 }
 
+export type ActivityPageData = {
+  page: RoomSettingsPage.ActivityPage;
+  senders?: string[];
+};
+
+export type RoomSettingsPageData =
+  | {
+      page: Exclude<RoomSettingsPage, RoomSettingsPage.ActivityPage>;
+    }
+  | ActivityPageData;
+
 export type RoomSettingsState = {
-  page?: RoomSettingsPage;
+  pageData?: RoomSettingsPageData;
   roomId: string;
   spaceId?: string;
 };

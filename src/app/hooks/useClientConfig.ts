@@ -1,4 +1,14 @@
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
 import { createContext, useContext } from 'react';
+import type { WebPushConfig } from '../../push/webPush';
 
 export type HashRouterConfig = {
   enabled?: boolean;
@@ -9,12 +19,7 @@ export type ClientConfig = {
   defaultHomeserver?: number;
   homeserverList?: string[];
   allowCustomHomeservers?: boolean;
-
-  pushNotificationDetails?: {
-    pushNotifyUrl?: string;
-    vapidPublicKey?: string;
-    webPushAppID?: string;
-  };
+  pushNotificationDetails?: WebPushConfig;
 
   featuredCommunities?: {
     openAsDefault?: boolean;

@@ -1,22 +1,44 @@
-import React, { useMemo, useState } from 'react';
-import { useAtomValue } from 'jotai';
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
+import React, { useEffect, useMemo, useState } from 'react';
 import { Avatar, Box, config, Icon, IconButton, Icons, IconSrc, MenuItem, Text } from 'folds';
-import { JoinRule } from 'matrix-js-sdk';
 import { PageNav, PageNavContent, PageNavHeader, PageRoot } from '../../components/page';
 import { ScreenSize, useScreenSizeContext } from '../../hooks/useScreenSize';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
-import { mxcUrlToHttp } from '../../utils/matrix';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
-import { useRoomAvatar, useRoomJoinRule, useRoomName } from '../../hooks/useRoomMeta';
-import { mDirectAtom } from '../../state/mDirectList';
 import { RoomAvatar, RoomIcon } from '../../components/room-avatar';
-import { SpaceSettingsPage } from '../../state/spaceSettings';
+import { SpaceSettingsPage, SpaceSettingsPageData } from '../../state/spaceSettings';
 import { useRoom } from '../../hooks/useRoom';
 import { EmojisStickers } from '../common-settings/emojis-stickers';
 import { Members } from '../common-settings/members';
 import { DeveloperTools } from '../common-settings/developer-tools';
 import { General } from './general';
 import { Permissions } from './permissions';
+import { useClient } from '../../hooks/useClient';
+import { useRoomHeroes } from '../../hooks/storage/useRoomHeros';
+import { useGetRoomName } from '../../hooks/storage/useGetRoomName';
+import { useGetRoomAvatar } from '../../hooks/storage/useGetRoomAvatar';
+import {
+  PowerLevelsContextProvider,
+  usePowerLevels,
+  usePowerLevelsState,
+} from '../../hooks/usePowerLevels';
+import {
+  PowerLevelTagsContextProvider,
+  usePowerLevelTags,
+  usePowerLevelTagsState,
+} from '../../hooks/usePowerLevelTags';
+import { RoomMembersAPIProvider, useCreateRoomMembersAPI } from '../../hooks/useRoomMembers';
+import { usePendingMemberLoader, usePendingMembers } from '../../hooks/usePendingMembers';
+import { useObservableValue } from '../../hooks/useObservableValue';
+import { mxcToHttp } from '../../../client/mxcToHttp';
+import { Activity } from '../common-settings/activity';
 
 type SpaceSettingsMenuItem = {
   page: SpaceSettingsPage;
@@ -38,6 +60,11 @@ const useSpaceSettingsMenuItems = (): SpaceSettingsMenuItem[] =>
         icon: Icons.User,
       },
       {
+        page: SpaceSettingsPage.ActivityPage,
+        name: 'Activity',
+        icon: Icons.Clock,
+      },
+      {
         page: SpaceSettingsPage.PermissionsPage,
         name: 'Permissions',
         icon: Icons.Lock,
@@ -57,117 +84,155 @@ const useSpaceSettingsMenuItems = (): SpaceSettingsMenuItem[] =>
   );
 
 type SpaceSettingsProps = {
-  initialPage?: SpaceSettingsPage;
+  initialPageData?: SpaceSettingsPageData;
   requestClose: () => void;
 };
-export function SpaceSettings({ initialPage, requestClose }: SpaceSettingsProps) {
-  const room = useRoom();
-  const mx = useMatrixClient();
+export function SpaceSettings({ initialPageData, requestClose }: SpaceSettingsProps) {
+  const ct = useClient();
+  const roomId = useRoom();
   const useAuthentication = useMediaAuthentication();
-  const mDirects = useAtomValue(mDirectAtom);
 
-  const roomAvatar = useRoomAvatar(room, mDirects.has(room.roomId));
-  const roomName = useRoomName(room);
-  const joinRuleContent = useRoomJoinRule(room);
+  const getRoomHeroes = useRoomHeroes();
+  const getRoomName = useGetRoomName(getRoomHeroes);
+  const getRoomAvatar = useGetRoomAvatar(getRoomHeroes);
+
+  const roomAvatar = getRoomAvatar(roomId);
+  const roomName = getRoomName(roomId);
+
+  const stateObjResult = usePowerLevelsState(roomId);
+  const powerLevels = usePowerLevels(stateObjResult.value);
+  const powerLevelTagsResult = usePowerLevelTagsState(roomId);
+  const powerLevelTags = usePowerLevelTags(powerLevels, powerLevelTagsResult.value);
+
+  const membersAPI = useCreateRoomMembersAPI(roomId);
+  const membersPending = usePendingMembers(roomId);
+  usePendingMemberLoader(roomId, membersPending);
+
+  const roomToJoinRule = useObservableValue(ct.roomToJoinRule);
 
   const avatarUrl = roomAvatar
-    ? mxcUrlToHttp(mx, roomAvatar, useAuthentication, 96, 96, 'crop') ?? undefined
+    ? mxcToHttp(ct.session.baseUrl, roomAvatar, useAuthentication).thumbnail({
+        width: 96,
+        height: 96,
+        method: 'crop',
+      })
     : undefined;
 
   const screenSize = useScreenSizeContext();
-  const [activePage, setActivePage] = useState<SpaceSettingsPage | undefined>(() => {
-    if (initialPage) return initialPage;
-    return screenSize === ScreenSize.Mobile ? undefined : SpaceSettingsPage.GeneralPage;
+  const [pageData, setPageData] = useState<SpaceSettingsPageData | undefined>(() => {
+    if (initialPageData) return initialPageData;
+    return screenSize === ScreenSize.Mobile ? undefined : { page: SpaceSettingsPage.GeneralPage };
   });
+
+  useEffect(() => {
+    if (initialPageData) setPageData(initialPageData);
+  }, [initialPageData]);
+
   const menuItems = useSpaceSettingsMenuItems();
 
   const handlePageRequestClose = () => {
     if (screenSize === ScreenSize.Mobile) {
-      setActivePage(undefined);
+      setPageData(undefined);
       return;
     }
     requestClose();
   };
 
   return (
-    <PageRoot
-      nav={
-        screenSize === ScreenSize.Mobile && activePage !== undefined ? undefined : (
-          <PageNav size="300">
-            <PageNavHeader outlined={false}>
-              <Box grow="Yes" gap="200">
-                <Avatar size="200" radii="300">
-                  <RoomAvatar
-                    roomId={room.roomId}
-                    src={avatarUrl}
-                    alt={roomName}
-                    renderFallback={() => (
-                      <RoomIcon
-                        roomType={room.getType()}
-                        size="50"
-                        joinRule={joinRuleContent?.join_rule ?? JoinRule.Invite}
-                        filled
-                      />
-                    )}
-                  />
-                </Avatar>
-                <Text size="H4" truncate>
-                  {roomName}
-                </Text>
-              </Box>
-              <Box shrink="No">
-                {screenSize === ScreenSize.Mobile && (
-                  <IconButton onClick={requestClose} variant="Background">
-                    <Icon src={Icons.Cross} />
-                  </IconButton>
-                )}
-              </Box>
-            </PageNavHeader>
-            <Box grow="Yes" direction="Column">
-              <PageNavContent>
-                <div style={{ flexGrow: 1 }}>
-                  {menuItems.map((item) => (
-                    <MenuItem
-                      key={item.name}
-                      variant="Background"
-                      radii="400"
-                      aria-pressed={activePage === item.page}
-                      before={<Icon src={item.icon} size="100" filled={activePage === item.page} />}
-                      onClick={() => setActivePage(item.page)}
-                    >
-                      <Text
-                        style={{
-                          fontWeight: activePage === item.page ? config.fontWeight.W600 : undefined,
-                        }}
-                        size="T300"
-                        truncate
-                      >
-                        {item.name}
+    <RoomMembersAPIProvider value={membersAPI}>
+      <PowerLevelsContextProvider value={powerLevels}>
+        <PowerLevelTagsContextProvider value={powerLevelTags}>
+          <PageRoot
+            nav={
+              screenSize === ScreenSize.Mobile && pageData?.page !== undefined ? undefined : (
+                <PageNav size="300">
+                  <PageNavHeader outlined={false}>
+                    <Box grow="Yes" gap="200">
+                      <Avatar size="200" radii="300">
+                        <RoomAvatar
+                          roomId={roomId}
+                          src={avatarUrl}
+                          alt={roomName}
+                          renderFallback={() => (
+                            <RoomIcon
+                              roomType={ct.roomToType.read.get(roomId)}
+                              size="50"
+                              joinRule={roomToJoinRule.get(roomId)}
+                              filled
+                            />
+                          )}
+                        />
+                      </Avatar>
+                      <Text size="H4" truncate>
+                        {roomName}
                       </Text>
-                    </MenuItem>
-                  ))}
-                </div>
-              </PageNavContent>
-            </Box>
-          </PageNav>
-        )
-      }
-    >
-      {activePage === SpaceSettingsPage.GeneralPage && (
-        <General requestClose={handlePageRequestClose} />
-      )}
-      {activePage === SpaceSettingsPage.MembersPage && (
-        <Members requestClose={handlePageRequestClose} />
-      )}
-      {activePage === SpaceSettingsPage.PermissionsPage && (
-        <Permissions requestClose={handlePageRequestClose} />
-      )}
-      {activePage === SpaceSettingsPage.EmojisStickersPage && (
-        <EmojisStickers requestClose={handlePageRequestClose} />
-      )}
-      {activePage === SpaceSettingsPage.DeveloperToolsPage && (
-        <DeveloperTools requestClose={handlePageRequestClose} />
-      )}
-    </PageRoot>
+                    </Box>
+                    <Box shrink="No">
+                      {screenSize === ScreenSize.Mobile && (
+                        <IconButton onClick={requestClose} variant="Background">
+                          <Icon src={Icons.Cross} />
+                        </IconButton>
+                      )}
+                    </Box>
+                  </PageNavHeader>
+                  <Box grow="Yes" direction="Column">
+                    <PageNavContent>
+                      <div style={{ flexGrow: 1 }}>
+                        {menuItems.map((item) => (
+                          <MenuItem
+                            key={item.name}
+                            variant="Background"
+                            radii="400"
+                            aria-pressed={pageData?.page === item.page}
+                            before={
+                              <Icon
+                                src={item.icon}
+                                size="100"
+                                filled={pageData?.page === item.page}
+                              />
+                            }
+                            onClick={() => setPageData({ page: item.page })}
+                          >
+                            <Text
+                              style={{
+                                fontWeight:
+                                  pageData?.page === item.page ? config.fontWeight.W600 : undefined,
+                              }}
+                              size="T300"
+                              truncate
+                            >
+                              {item.name}
+                            </Text>
+                          </MenuItem>
+                        ))}
+                      </div>
+                    </PageNavContent>
+                  </Box>
+                </PageNav>
+              )
+            }
+          >
+            {pageData?.page === SpaceSettingsPage.GeneralPage && (
+              <General requestClose={handlePageRequestClose} />
+            )}
+            {pageData?.page === SpaceSettingsPage.MembersPage && (
+              <Members requestClose={handlePageRequestClose} />
+            )}
+            {pageData?.page === SpaceSettingsPage.ActivityPage && (
+              <Activity initialSenders={pageData.senders} requestClose={handlePageRequestClose} />
+            )}
+            {pageData?.page === SpaceSettingsPage.PermissionsPage && (
+              <Permissions requestClose={handlePageRequestClose} />
+            )}
+            {pageData?.page === SpaceSettingsPage.EmojisStickersPage && (
+              <EmojisStickers requestClose={handlePageRequestClose} />
+            )}
+            {pageData?.page === SpaceSettingsPage.DeveloperToolsPage && (
+              <DeveloperTools requestClose={handlePageRequestClose} />
+            )}
+          </PageRoot>
+        </PowerLevelTagsContextProvider>
+      </PowerLevelsContextProvider>
+    </RoomMembersAPIProvider>
   );
 }

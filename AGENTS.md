@@ -7,10 +7,11 @@
 ### Web Push 与通知
 
 - 通过浏览器 Web Push、Service Worker 和自托管 Sygnal 接收后台通知。部署参数在 [`config.json`](config.json) 的 `pushNotificationDetails` 下，包括网关 URL、VAPID 公钥和应用 ID；部署步骤见 [`docs/sygnal-setup.md`](docs/sygnal-setup.md)。不要提交 VAPID 私钥或部署用 `.env`。
-- Web Push 和应用内通知分别设置。启用 Web Push 时，页面在后台不再重复发送应用内通知；应用内通知可显示消息正文，后台加密消息只显示通用提示。推送支持普通消息、贴纸、加密消息和邀请，并有通用兜底通知。
-- 点击消息通知应打开对应房间和事件，点击邀请应打开邀请收件箱。验证时覆盖应用已打开和从通知冷启动两种情况；冷启动需要等待同步后再定位事件。未读清零时清理已显示的推送通知；应用角标仅在浏览器支持时更新。
-- 通知设置支持重建当前浏览器的推送订阅，也支持清除账号在 homeserver 上注册的所有推送器；两种操作的影响范围不同。
-- 主要入口：[`src/sw.ts`](src/sw.ts)、[`src/sw/pushNotification.ts`](src/sw/pushNotification.ts)、[`src/app/features/settings/notifications/`](src/app/features/settings/notifications/)、[`ClientNonUIFeatures.tsx`](src/app/pages/client/ClientNonUIFeatures.tsx) 和 [`ToRoomEvent.tsx`](src/app/pages/client/ToRoomEvent.tsx)。
+- **Web Push 仍是 WIP。** 合入 `dev` 不代表通过现网验收或可以发布。验收清单见 [`TASKS.md`](TASKS.md)，实现和联调说明见 [`docs/web-push.md`](docs/web-push.md)。
+- 后台 Web Push 与桌面通知分别设置；保持推送注册稳定，不按页面显隐启停。两条链路独立处理，有可靠标识时按收件账号、房间和事件去重。收到的推送仍须生成或更新可见通知。普通消息和贴纸可显示文字，加密消息不显示正文。
+- 点击消息通知应在确认的账号打开房间和事件；不能按发送者、房间或最近使用账号猜收件人。旧 `/to/…` 链接和旧消息通知只有在浏览器仅登录一个账号时才跳过选择。验证热启动、冷启动和同步后定位；未读清零时按账号清理通知，角标仅显示最近使用账号的计数。
+- 修复或重建浏览器订阅不能破坏其他账号的共享订阅。重置全部通知影响当前账号在 homeserver 上注册的所有推送器，包括邮件和其他设备。
+- 主要入口：[`src/sw.ts`](src/sw.ts)、[`src/push/`](src/push/)、[`src/app/features/settings/notifications/`](src/app/features/settings/notifications/) 和 [`WebPushClickNavigation.tsx`](src/app/pages/client/WebPushClickNavigation.tsx)。
 
 ### 房间与在线状态
 
@@ -21,7 +22,7 @@
 
 - [`public/manifest.json`](public/manifest.json) 允许横屏和竖屏；[`src/index.tsx`](src/index.tsx) 在已有 Service Worker 的应用发现更新时提供刷新提示。
 - [`.github/pull.yml`](.github/pull.yml) 配置从 `cinnyapp:dev` 同步到 fork 的 `dev`。Fork 移除了部分上游 CI 工作流，包括 PR 构建和部署、CLA、PR 标题检查及生产部署；不要在无意中恢复这些工作流。
-- 当前 fork 基于使用 `matrix-js-sdk` 的 4.12.x。同步到使用 `neurone` 且支持多账号的上游 5.x 时，重点验证推送订阅与账号的对应关系、通知点击后的路由以及时间线事件定位；不要只以消除合并冲突为准。
+- `dev` 已迁移到使用 `neurone` 的 Cinny 5.x。继续同步上游时保留新版多账号会话、路由、时间线和 Service Worker 媒体认证；验证旧版升级时的通知订阅归属、点击定位与数据迁移，不要只以消除合并冲突为准。
 - 查看 fork 从共同祖先以来的改动：`git diff upstream/dev...HEAD`；比较双方当前文件树：`git diff upstream/dev HEAD`。后者也包含上游后续改动，不能全算作 fork 特性。
 
 ## 发布与回退规则

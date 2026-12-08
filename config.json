@@ -1,35 +1,42 @@
 {
-  "defaultHomeserver": 1,
-  "homeserverList": ["converser.eu", "matrix.org", "mozilla.org", "unredacted.org", "xmr.se"],
+  "defaultHomeserver": 0,
+  "homeserverList": ["matrix.org", "mozilla.org", "unredacted.org"],
   "allowCustomHomeservers": true,
-
   "pushNotificationDetails": {
     "pushNotifyUrl": "https://sygnal.krishu.moe/_matrix/push/v1/notify",
     "vapidPublicKey": "BEmh8sUh6i0DwMXubWz1Ub8WbFCVpkIfWTGF663PHYPUFcZ8QrynCXzCSZNFUB8k6uLk8PpWof3RNlUiAJ4Pukk",
-    "webPushAppID": "moe.krishu.cinny.web"
+    "webPushAppID": "moe.krishu.cinny.web",
+    "clickRouting": true
   },
-
   "featuredCommunities": {
     "openAsDefault": false,
     "spaces": [
-      "#cinny:matrix.org",
+      "#cinny-space:matrix.org",
       "#community:matrix.org",
       "#space:unredacted.org",
       "#librewolf-community:matrix.org",
-      "#stickers-and-emojis:tastytea.de",
-      "#videogames:waywardinn.com",
+      "#stickers-and-emojis:fairydust.space",
+      "#videogames:zirco.dev",
       "#science-space:matrix.org",
       "#libregaming-games:tchncs.de",
       "#mathematics-on:matrix.org"
     ],
     "rooms": [
-      "#tuwunel:grin.hu",
-      "#freesoftware:matrix.org",
+      "#cinny:matrix.org",
+      "#cinny-announcement:matrix.org",
+      "#cinny-offtopic:matrix.org",
+      "#tuwunel:woof.gay",
+      "#free-software-movement:matrix.org",
       "#gentoo:matrix.org"
     ],
-    "servers": ["matrixrooms.info", "matrix.org", "mozilla.org", "unredacted.org"]
+    "servers": [
+      "activematrixrooms.com",
+      "matrixrooms.info",
+      "matrix.org",
+      "mozilla.org",
+      "unredacted.org"
+    ]
   },
-
   "hashRouter": {
     "enabled": false,
     "basename": "/"

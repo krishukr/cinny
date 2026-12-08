@@ -1,55 +1,62 @@
-/* eslint-disable no-nested-ternary */
-import React, { useCallback, useEffect, useState } from 'react';
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
+import React, { ReactNode, useCallback } from 'react';
 import { Box, Text, Switch, Button, color, Spinner } from 'folds';
-import { IPusherRequest } from 'matrix-js-sdk';
-import { useAtom } from 'jotai';
-import { isMobileOnly } from 'react-device-detect';
+import { postPushersSet } from 'neurone/lib/api/matrix/client/v3/pushers';
+import { PusherData } from 'neurone/lib/api/types';
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../styles.css';
 import { SettingTile } from '../../../components/setting-tile';
 import { useSetting } from '../../../state/hooks/settings';
-import { settingsAtom } from '../../../state/settings';
 import { getNotificationState, usePermissionState } from '../../../hooks/usePermission';
 import { useEmailNotifications } from '../../../hooks/useEmailNotifications';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
-import {
-  requestBrowserNotificationPermission,
-  enablePushNotifications,
-  disablePushNotifications,
-} from './PushNotifications';
-import { useClientConfig } from '../../../hooks/useClientConfig';
-import { pushSubscriptionAtom } from '../../../state/pushSubscription';
+import { useClient } from '../../../hooks/useClient';
 
 function EmailNotification() {
-  const mx = useMatrixClient();
+  const ct = useClient();
   const [result, refreshResult] = useEmailNotifications();
 
   const [setState, setEnable] = useAsyncCallback(
     useCallback(
       async (email: string, enable: boolean) => {
         if (enable) {
-          await mx.setPusher({
-            kind: 'email',
-            app_id: 'm.email',
-            pushkey: email,
-            app_display_name: 'Email Notifications',
-            device_display_name: email,
-            lang: 'en',
-            data: {
-              brand: 'Cinny',
-            },
-            append: true,
-          });
+          await ct.requestAuthJSON(
+            postPushersSet({
+              body: {
+                kind: 'email',
+                app_id: 'm.email',
+                pushkey: email,
+                app_display_name: 'Email Notifications',
+                device_display_name: email,
+                lang: 'en',
+                data: {
+                  brand: 'Cinny', // brand field is not in spec.
+                } as PusherData,
+                append: true,
+              },
+            })
+          );
           return;
         }
-        await mx.setPusher({
-          pushkey: email,
-          app_id: 'm.email',
-          kind: null,
-        } as unknown as IPusherRequest);
+        await ct.requestAuthJSON(
+          postPushersSet({
+            body: {
+              pushkey: email,
+              app_id: 'm.email',
+              kind: null,
+            },
+          })
+        );
       },
-      [mx]
+      [ct]
     )
   );
 
@@ -63,21 +70,21 @@ function EmailNotification() {
 
   return (
     <SettingTile
-      title="Email Notification"
+      title="Email Notifications"
       description={
         <>
           {result && !result.email && (
             <Text as="span" style={{ color: color.Critical.Main }} size="T200">
-              Your account does not have any email attached.
+              There is no email address linked to this account.
             </Text>
           )}
-          {result && result.email && <>Send notification to your email. {`("${result.email}")`}</>}
+          {result && result.email && <>Send notifications to {result.email}.</>}
           {result === null && (
             <Text as="span" style={{ color: color.Critical.Main }} size="T200">
-              Unexpected Error!
+              Could not load email notification settings.
             </Text>
           )}
-          {result === undefined && 'Send notification to your email.'}
+          {result === undefined && 'Send notifications to your email address.'}
         </>
       }
       after={
@@ -94,92 +101,65 @@ function EmailNotification() {
   );
 }
 
-function WebPushNotificationSetting() {
-  const mx = useMatrixClient();
-  const clientConfig = useClientConfig();
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [usePushNotifications, setPushNotifications] = useSetting(
-    settingsAtom,
-    'usePushNotifications'
-  );
-  const pushSubAtom = useAtom(pushSubscriptionAtom);
+export function SystemNotification({
+  webPush,
+  emailRefresh,
+}: {
+  webPush?: ReactNode;
+  emailRefresh: number;
+}) {
+  const notifPermission = usePermissionState('notifications', getNotificationState());
+  const [showNotifications, setShowNotifications] = useSetting('showNotifications');
+  const [isNotificationSounds, setIsNotificationSounds] = useSetting('isNotificationSounds');
 
-  const browserPermission = usePermissionState('notifications', getNotificationState());
-  useEffect(() => {
-    setIsLoading(false);
-  }, []);
-  const handleRequestPermissionAndEnable = async () => {
-    setIsLoading(true);
-    try {
-      const permissionResult = await requestBrowserNotificationPermission();
-      if (permissionResult === 'granted') {
-        await enablePushNotifications(mx, clientConfig, pushSubAtom);
-        setPushNotifications(true);
-      }
-    } finally {
-      setIsLoading(false);
-    }
+  const requestNotificationPermission = () => {
+    window.Notification.requestPermission();
   };
-
-  const handlePushSwitchChange = async (wantsPush: boolean) => {
-    setIsLoading(true);
-
-    try {
-      if (wantsPush) {
-        await enablePushNotifications(mx, clientConfig, pushSubAtom);
-      } else {
-        await disablePushNotifications(mx, clientConfig, pushSubAtom);
-      }
-      setPushNotifications(wantsPush);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  return (
-    <SettingTile
-      title="Background Push Notifications"
-      description={
-        browserPermission === 'denied' ? (
-          <Text as="span" style={{ color: color.Critical.Main }} size="T200">
-            Permission blocked. Please allow notifications in your browser settings.
-          </Text>
-        ) : (
-          'Receive notifications when the app is closed or in the background.'
-        )
-      }
-      after={
-        isLoading ? (
-          <Spinner variant="Secondary" />
-        ) : browserPermission === 'prompt' ? (
-          <Button size="300" radii="300" onClick={handleRequestPermissionAndEnable}>
-            <Text size="B300">Enable</Text>
-          </Button>
-        ) : browserPermission === 'granted' ? (
-          <Switch value={usePushNotifications} onChange={handlePushSwitchChange} />
-        ) : null
-      }
-    />
-  );
-}
-
-export function SystemNotification() {
-  const [showInAppNotifs, setShowInAppNotifs] = useSetting(settingsAtom, 'useInAppNotifications');
-  const [isNotificationSounds, setIsNotificationSounds] = useSetting(
-    settingsAtom,
-    'isNotificationSounds'
-  );
 
   return (
     <Box direction="Column" gap="100">
-      <Text size="L400">System & Notifications</Text>
+      <Text size="L400">System</Text>
+      {webPush && (
+        <SequenceCard className={SequenceCardStyle} variant="SurfaceVariant" direction="Column">
+          {webPush}
+        </SequenceCard>
+      )}
       <SequenceCard
         className={SequenceCardStyle}
         variant="SurfaceVariant"
         direction="Column"
         gap="400"
       >
-        <WebPushNotificationSetting />
+        <SettingTile
+          title="Desktop Notifications"
+          description={
+            notifPermission === 'denied' ? (
+              <Text as="span" style={{ color: color.Critical.Main }} size="T200">
+                {'Notification' in window
+                  ? 'Notifications are blocked. Allow them in your browser’s site settings.'
+                  : 'Desktop notifications are unavailable in this browser.'}
+              </Text>
+            ) : (
+              <span>
+                Show notifications from Cinny while it’s open. When you switch away, Background
+                Notifications can still alert you.
+              </span>
+            )
+          }
+          after={
+            notifPermission === 'prompt' ? (
+              <Button size="300" radii="300" onClick={requestNotificationPermission}>
+                <Text size="B300">Enable</Text>
+              </Button>
+            ) : (
+              <Switch
+                disabled={notifPermission !== 'granted'}
+                value={showNotifications}
+                onChange={setShowNotifications}
+              />
+            )
+          }
+        />
       </SequenceCard>
       <SequenceCard
         className={SequenceCardStyle}
@@ -188,33 +168,18 @@ export function SystemNotification() {
         gap="400"
       >
         <SettingTile
-          title="In-App Notifications"
-          description="Show a notification when a message arrives while the app is open (but not focused on the room)."
-          after={<Switch value={showInAppNotifs} onChange={setShowInAppNotifs} />}
+          title="Notification Sound"
+          description="Play a sound for notifications from the open Cinny page. Your system controls background notification sounds."
+          after={<Switch value={isNotificationSounds} onChange={setIsNotificationSounds} />}
         />
       </SequenceCard>
-      {
-        isMobileOnly ? null :
-          <SequenceCard
-            className={SequenceCardStyle}
-            variant="SurfaceVariant"
-            direction="Column"
-            gap="400"
-          >
-            <SettingTile
-              title="Notification Sound"
-              description="Play sound when new message arrives and app is open."
-              after={<Switch value={isNotificationSounds} onChange={setIsNotificationSounds} />}
-            />
-          </SequenceCard>
-      }
       <SequenceCard
         className={SequenceCardStyle}
         variant="SurfaceVariant"
         direction="Column"
         gap="400"
       >
-        <EmailNotification />
+        <EmailNotification key={emailRefresh} />
       </SequenceCard>
     </Box>
   );

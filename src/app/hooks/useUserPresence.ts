@@ -1,86 +1,68 @@
-import { useEffect, useMemo, useState } from 'react';
-import { User, UserEvent, UserEventHandlerMap } from 'matrix-js-sdk';
-import { atom, useAtomValue } from 'jotai';
-import { useMatrixClient } from './useMatrixClient';
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
 
-export enum Presence {
-  Online = 'online',
-  Unavailable = 'unavailable',
-  Offline = 'offline',
-}
+Please see LICENSE file in root of repository for full details.
+*/
 
-export type UserPresence = {
-  presence: Presence;
-  status?: string;
-  active: boolean;
-  lastActiveTs?: number;
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { getStatus, GetStatusOK } from 'neurone/lib/api/matrix/client/v3/presence';
+import { Presence } from 'neurone/lib/api/types';
+import { parseMatrixResp } from 'neurone/lib/matrix-request';
+import { useClient } from './useClient';
+import { useObservableValuePromise } from './useObservableValue';
+import { readUserPresence, UserPresence } from '../../client/presence';
+
+const useStoredPresence = (userId: string) => {
+  const ct = useClient();
+  const presencePromise = useMemo(
+    () => ct.storage.presence.observableRead.get(userId),
+    [ct, userId]
+  );
+  return useObservableValuePromise(presencePromise);
 };
 
-const getUserPresence = (user: User): UserPresence => ({
-  presence: user.presence as Presence,
-  status: user.presenceStatusMsg,
-  active: user.currentlyActive,
-  lastActiveTs: user.getLastActiveTs(),
-});
-
-const isInitUserPresenceMapAtom = atom<Map<string, boolean>>(new Map<string, boolean>);
-
 export const useUserPresence = (userId: string): UserPresence | undefined => {
-  const mx = useMatrixClient();
-  const user = mx.getUser(userId);
+  const { value } = useStoredPresence(userId);
+  return readUserPresence(value?.content, value?.receivedAt);
+};
 
-  const [presence, setPresence] = useState(() => (user ? getUserPresence(user) : undefined));
+// Only fetch on the profile card, not for every entry in a room's member list.
+export const useUserProfilePresence = (userId: string): UserPresence | undefined => {
+  const { session, requestAuthJSON } = useClient();
+  const { value, pending } = useStoredPresence(userId);
+  const local = readUserPresence(value?.content, value?.receivedAt);
+  // Older cached events store an elapsed age without a timestamp to anchor it to.
+  const needsLookup = !local || value?.receivedAt === undefined;
+  const { data } = useQuery({
+    queryKey: ['presence', session.baseUrl, session.userId, session.deviceId, userId],
+    enabled: !pending && needsLookup,
+    queryFn: async ({ signal }) => {
+      const response = await requestAuthJSON(getStatus({ pathParams: { userId } }), signal);
+      // Presence can be disabled or not visible to this account.
+      if (!response.ok) return null;
+      const receivedAt = Date.now();
+      const [, status] = await parseMatrixResp<GetStatusOK>(response);
+      return readUserPresence(status, receivedAt) ?? null;
+    },
+    retry: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
 
-  const isInitUserPresenceMap = useAtomValue(isInitUserPresenceMapAtom);
-
-  useEffect(() => {
-    const updatePresence: UserEventHandlerMap[UserEvent.Presence] = (event, u) => {
-      if (u.userId === user?.userId) {
-        setPresence(getUserPresence(user));
-        isInitUserPresenceMap.set(user.userId, true);
-      }
-    };
-    user?.on(UserEvent.Presence, updatePresence);
-    user?.on(UserEvent.CurrentlyActive, updatePresence);
-    user?.on(UserEvent.LastPresenceTs, updatePresence);
-    return () => {
-      user?.removeListener(UserEvent.Presence, updatePresence);
-      user?.removeListener(UserEvent.CurrentlyActive, updatePresence);
-      user?.removeListener(UserEvent.LastPresenceTs, updatePresence);
-    };
-  }, [user, isInitUserPresenceMap]);
-
-  useEffect(() => {
-    const fetchInitPresence = async () => {
-      if (!user) {
-        setPresence(undefined);
-        return;
-      }
-      if (user.lastPresenceTs || isInitUserPresenceMap.get(user.userId)) return;
-      const initPresence = await mx.getPresence(user.userId);
-      setPresence({
-        presence: initPresence.presence as Presence,
-        status: initPresence.status_msg,
-        active: initPresence.currently_active as boolean,
-        lastActiveTs: initPresence?.last_active_ago
-          ? Date.now() - initPresence.last_active_ago
-          : undefined,
-      });
-      isInitUserPresenceMap.set(user.userId, true);
-    };
-
-    fetchInitPresence();
-  }, [mx, user, isInitUserPresenceMap]);
-
-  return presence;
+  return needsLookup ? data ?? local : local;
 };
 
 export const usePresenceLabel = (): Record<Presence, string> =>
   useMemo(
     () => ({
-      [Presence.Online]: 'Active',
-      [Presence.Unavailable]: 'Busy',
-      [Presence.Offline]: 'Away',
+      online: 'Active',
+      unavailable: 'Busy',
+      offline: 'Away',
     }),
     []
   );

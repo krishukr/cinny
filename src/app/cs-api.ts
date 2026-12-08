@@ -1,3 +1,12 @@
+/*
+Cinny Project
+Copyright 2021-present Ajay Bura
+SPDX-License-Identifier: AGPL-3.0-only
+https://cinny.in
+
+Please see LICENSE file in root of repository for full details.
+*/
+
 import to from 'await-to-js';
 import { trimTrailingSlash } from './utils/common';
 
@@ -27,6 +36,7 @@ export type AutoDiscoveryInfo = Record<string, unknown> & {
   'org.matrix.msc4143.rtc_foci'?: [
     {
       livekit_service_url: string;
+      url?: string;
       type: 'livekit';
     }
   ];
