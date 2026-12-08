@@ -13,8 +13,9 @@
 - `bec00545`：记录点击路由、通知合并和现网验收步骤。
 - `717290b2`：恢复用户卡片的 `Last seen`、缺少本地状态时的查询和窗口焦点状态上报。
 - `344596b0`：默认开启通知点击跳转，保留显式关闭选项。
+- `f42623b9`：按原账号迁移旧桌面通知和房间头像设置，保留现有新版偏好。
 
-已通过生产构建和自动测试；Web Push 也通过了现有网关的基础手动联调。点击精确跳转和后台通知合并已实现；有效的 Web Push 配置默认开启点击跳转，仍待现网验收。原地升级与多账号生命周期仍需真实账号回归；前后台去重、桌面通知正文、角标清理及其余旧设置迁移尚未完成。
+已通过生产构建和自动测试；Web Push 也通过了现有网关的基础手动联调。点击精确跳转和后台通知合并已实现；有效的 Web Push 配置默认开启点击跳转，仍待现网验收。原地升级与多账号生命周期仍需真实账号回归；已实现旧桌面通知和房间头像设置的按账号迁移；前后台去重、桌面通知正文和角标清理尚未完成。
 
 ## 调研基线
 
@@ -36,7 +37,7 @@
 - [x] 分离浏览器订阅和 Matrix pusher：本地登记按浏览器作用域及会话（homeserver、`userId`、`deviceId`）区分。用 `p256dh` 作 `pushkey`，提供 `endpoint`、`auth`，并使用 `append: true`。普通关闭只删除当前账号对应的 `app_id` / `pushkey`（`kind: null`），不取消浏览器共享订阅。
 - [x] 用 pusher 的 `data.default_payload` 携带 `recipient`（完整 Matrix 用户 ID）。以 `(recipient, room_id, event_id)` 定位，页面只在 `userId` 唯一匹配已登录会话时自动跳转，不另建 UUID 映射。收件人缺失、账号已退出或匹配不唯一时回到选择页，不按 `sender`、房间或当前活动账号猜测。精确路由由 `pushNotificationDetails.clickRouting` 控制，默认开启；显式设为 `false` 则保留后台推送，但点击回到普通账号选择页。
 - [x] 复用 4.12.x 的原浏览器订阅。服务端推送器仍匹配时无需重新开启；若旧版因应用在前台而临时删除推送器，仅为捕获到的原账号和设备补回，并要求旧版明确开启过推送、通知权限仍有效，且订阅地址、`p256dh` 和 VAPID 公钥均匹配。不弹授权、不创建新订阅，不把旧授权移给其他账号。
-- [ ] 迁移其余按用户设置：`roomAvatars → roomListShowAvatar`、`useInAppNotifications → showNotifications`。保留已存在的新值（含显式 `false`），补齐默认值，确保迁移可重复执行。
+- [x] 迁移按用户设置：`roomAvatars → roomListShowAvatar`、`useInAppNotifications → showNotifications`。保留已存在的新值（含显式 `false`），补齐默认值。仅在识别出旧会话时迁移全局设置，先捕获该设备的 Web Push 授权；既有按账号存储的旧字段也可就地转换。不把 `usePushNotifications` 当作新版设置值。真实原地升级仍待验收。
 - [x] 支持失效订阅 Repair，重建前确认，有其他本地账号时阻止替换现有共享订阅。新注册成功后再清理旧推送键，保留失败项供重试。退出时尝试清理当前账号在此浏览器的推送器，失败不阻止退出。
 - [x] 通知设置的 System 区保留后台推送开关和 Repair；页面底部恢复独立 Danger Zone 卡片布局。Recreate 和 Reset All 均需确认；Reset All 仅清除当前账号的全部推送器（包括邮件和其他设备），并报告部分失败。真实账号回归见验收。
 - [x] 统一应用内通知文案：设置使用 Background Notifications、Desktop Notifications 和 Email Notifications；Danger Zone 卡片和确认弹窗用同一标题，明确重置也影响邮件和其他设备；错误提示避免 `pusher` 等内部术语。合并通知的账号选择页使用 Open Notification。
@@ -74,6 +75,10 @@
 ### 已通过：点击跳转与通知合并本地验证（截至 `bec00545`）
 
 - [x] 生产构建和 **20 项** Web Push 自动测试通过，类型检查无新增诊断。构建后的 SW 模拟测试覆盖并发合并与不合并条件。隔离 Chromium 用模拟会话验证了冷启动、合并通知只列实际收件账号、只剩一个账号时自动打开，以及自定义 hash basename。系统通知显示与提示音、实际 Sygnal 透传和 Matrix 事件/线程定位仍待验收。
+
+### 已通过：用户设置迁移本地验证（截至 `f42623b9`）
+
+- [x] 生产构建和 **29 项**自动测试通过，类型检查无新增诊断。隔离 Chromium 使用真实构建、模拟 4.12.x 存储验证了旧设置只迁给原账号、保留新版显式 `false`、先捕获 Web Push opt-in，再清理旧全局设置，重新加载不会重复迁移。未连接真实 homeserver。
 
 ### 已通过：在线状态自动检查（截至 `717290b2`）
 
