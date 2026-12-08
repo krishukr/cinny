@@ -70,21 +70,21 @@ function EmailNotification() {
 
   return (
     <SettingTile
-      title="Email Notification"
+      title="Email Notifications"
       description={
         <>
           {result && !result.email && (
             <Text as="span" style={{ color: color.Critical.Main }} size="T200">
-              Your account does not have any email attached.
+              There is no email address linked to this account.
             </Text>
           )}
-          {result && result.email && <>Send notification to your email. {`("${result.email}")`}</>}
+          {result && result.email && <>Send notifications to {result.email}.</>}
           {result === null && (
             <Text as="span" style={{ color: color.Critical.Main }} size="T200">
-              Unexpected Error!
+              Could not load email notification settings.
             </Text>
           )}
-          {result === undefined && 'Send notification to your email.'}
+          {result === undefined && 'Send notifications to your email address.'}
         </>
       }
       after={
@@ -136,11 +136,11 @@ export function SystemNotification({
             notifPermission === 'denied' ? (
               <Text as="span" style={{ color: color.Critical.Main }} size="T200">
                 {'Notification' in window
-                  ? 'Notification permission is blocked. Please allow notification permission from browser address bar.'
-                  : 'Notifications are not supported by the system.'}
+                  ? 'Notifications are blocked. Allow them in your browser’s site settings.'
+                  : 'Desktop notifications are unavailable in this browser.'}
               </Text>
             ) : (
-              <span>Show desktop notifications when message arrive.</span>
+              <span>Show notifications while Cinny is open.</span>
             )
           }
           after={
@@ -166,7 +166,7 @@ export function SystemNotification({
       >
         <SettingTile
           title="Notification Sound"
-          description="Play sound when new message arrive."
+          description="Play a sound for new notifications."
           after={<Switch value={isNotificationSounds} onChange={setIsNotificationSounds} />}
         />
       </SequenceCard>

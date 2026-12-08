@@ -38,14 +38,14 @@ export async function getWebPushManager(): Promise<PushManager> {
   const scope = browserScope();
   const registration = await navigator.serviceWorker?.getRegistration(scope);
   if (!registration?.active || registration.scope !== scope) {
-    throw new Error('Cinny is not yet ready to receive push. Reload the app and try again.');
+    throw new Error('Background notifications are not ready. Reload Cinny and try again.');
   }
   return registration.pushManager;
 }
 
 export async function listPushers(request: MatrixRequest) {
   const [err, result] = await parseMatrixResp<GetPushersOK>(await request(getPushers({})));
-  if (err) throw new Error('Could not read your push settings from the homeserver.');
+  if (err) throw new Error('Could not load your notification settings. Try again.');
   return result.pushers;
 }
 

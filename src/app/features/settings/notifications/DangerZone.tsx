@@ -15,6 +15,9 @@ import { SettingTile } from '../../../components/setting-tile';
 import { SequenceCardStyle } from '../styles.css';
 import type { WebPushControls } from './WebPushNotification';
 
+const RECREATE_SUBSCRIPTION = 'Recreate Browser Subscription';
+const RESET_DELIVERY = 'Reset Notification Delivery';
+
 export function DangerZone({
   supported,
   status,
@@ -43,12 +46,12 @@ export function DangerZone({
       </Text>
       <SequenceCard className={SequenceCardStyle} variant="SurfaceVariant" direction="Column">
         <SettingTile
-          title="Recreate Push Notification Subscription"
+          title={RECREATE_SUBSCRIPTION}
           description={
             <Box direction="Column" gap="100">
               <Text as="span" size="T200">
-                Replace this browser’s subscription if repair does not work. Other local accounts
-                may share it and prevent replacement.
+                Replace this browser’s notification subscription if repair does not work. You may
+                need to sign out of other accounts in this browser first.
               </Text>
               {recreateError && (
                 <Text as="span" size="T200" style={{ color: color.Critical.Main }}>
@@ -83,12 +86,12 @@ export function DangerZone({
       </SequenceCard>
       <SequenceCard className={SequenceCardStyle} variant="SurfaceVariant" direction="Column">
         <SettingTile
-          title="Reset All Push Notifications"
+          title={RESET_DELIVERY}
           description={
             <Box direction="Column" gap="100">
               <Text as="span" size="T200">
-                Remove all pushers for this account, including email and notifications on other
-                devices. Other Matrix accounts are unaffected.
+                Remove all notification subscriptions for this account, including email and
+                notifications on other devices. Other accounts are not affected.
               </Text>
               {resetError && (
                 <Text as="span" size="T200" style={{ color: color.Critical.Main }}>
@@ -97,7 +100,7 @@ export function DangerZone({
               )}
               {change.isSuccess && change.variables === 'reset' && (
                 <Text as="span" size="T200" style={{ color: color.Success.Main }}>
-                  All pushers for this account were removed.
+                  All notification subscriptions for this account were removed.
                 </Text>
               )}
             </Box>
@@ -125,9 +128,7 @@ export function DangerZone({
         <Modal500 requestClose={close}>
           <Header style={{ padding: `0 ${config.space.S400}` }} variant="Surface" size="500">
             <Box grow="Yes">
-              <Text size="H4">
-                {isReset ? 'Reset All Push Notifications' : 'Recreate Subscription'}
-              </Text>
+              <Text size="H4">{isReset ? RESET_DELIVERY : RECREATE_SUBSCRIPTION}</Text>
             </Box>
             <IconButton size="300" radii="300" aria-label="Close" onClick={close}>
               <Icon size="100" src={Icons.Cross} />
@@ -136,8 +137,8 @@ export function DangerZone({
           <Box style={{ padding: config.space.S400 }} direction="Column" gap="400">
             <Text>
               {isReset
-                ? 'This removes all pushers for this account, including email and other devices. You will need to set them up again.'
-                : 'This replaces the browser subscription. Other local accounts may share it and can prevent replacement.'}
+                ? 'This removes all notification subscriptions for this account, including email and notifications on other devices. You’ll need to set them up again.'
+                : 'This replaces the notification subscription in this browser. If other accounts share it, sign out of those accounts first.'}
             </Text>
             <Box direction="Column" gap="200" style={{ paddingTop: config.space.S200 }}>
               <Button variant="Critical" fill="Solid" onClick={handleConfirm}>

@@ -15,6 +15,8 @@ import type { useChangeWebPush, useWebPushStatus } from '../../../hooks/useWebPu
 import { SettingTile } from '../../../components/setting-tile';
 import { useSession } from '../../../hooks/useSessions';
 
+const BACKGROUND_NOTIFICATIONS = 'Background Notifications';
+
 export type WebPushControls = {
   supported: boolean;
   status: ReturnType<typeof useWebPushStatus>;
@@ -61,20 +63,20 @@ function WebPushSwitch({
   return (
     <>
       <SettingTile
-        title="Background Push Notifications"
+        title={BACKGROUND_NOTIFICATIONS}
         description={
           <Box direction="Column" gap="200">
             <Text as="span" size="T200">
-              {!supported && 'Web Push is not available in this browser or context.'}
+              {!supported && 'Background notifications are unavailable in this browser.'}
               {supported &&
                 status.data === 'needs-repair' &&
-                'The browser subscription needs repair.'}
+                'Reconnect this browser to receive background notifications.'}
               {supported &&
                 status.data === 'needs-cleanup' &&
-                'Old registrations need to be removed.'}
+                'Use Repair to remove old subscriptions for this browser.'}
               {supported &&
                 !canRepair &&
-                'Receive push notifications for this account on this browser.'}
+                'Receive notifications for this account even when Cinny is closed.'}
             </Text>
             {error && (
               <Text as="span" style={{ color: color.Critical.Main }} size="T200">
@@ -87,8 +89,8 @@ function WebPushSwitch({
       />
       {canDisableWithoutStatus && (
         <SettingTile
-          title="Disable Push on This Browser"
-          description="Remove recorded pushers for this browser even if its subscription cannot be checked."
+          title="Disable Background Notifications"
+          description="Turn off background notifications for this account in this browser."
           after={
             <Button size="300" variant="Critical" onClick={() => change.mutate('disable')}>
               <Text size="B300">Disable</Text>
@@ -98,8 +100,8 @@ function WebPushSwitch({
       )}
       {canRepair && supported && (
         <SettingTile
-          title="Repair Push Notifications"
-          description="Reconnect this account without removing a subscription shared with other accounts."
+          title="Repair Background Notifications"
+          description="Reconnect this account without replacing a subscription shared by other accounts."
           after={
             <Button size="300" onClick={() => change.mutate('repair')} disabled={change.isPending}>
               <Text size="B300">Repair</Text>
@@ -118,8 +120,8 @@ export function WebPushNotification({
   if (!config) {
     return (
       <SettingTile
-        title="Background Push Notifications"
-        description="Web Push is not configured correctly for this deployment."
+        title={BACKGROUND_NOTIFICATIONS}
+        description="Background notifications are not configured for this Cinny installation."
       />
     );
   }
