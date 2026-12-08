@@ -5,10 +5,91 @@
 自托管可以替换 `pushNotificationDetails`：Sygnal 的 `apps:` 键必须与 `webPushAppID` 一致，其 VAPID 私钥需与配置中的公钥配对。不要将私钥写入 `config.json`。移除此配置只隐藏 Web Push 设置，不会删除 homeserver 上已注册的推送器。
 
 1. 用 Node 24.13.1 运行 `npm ci`、`npm run build`、`node --test tests/web-push*.test.mjs`。用 HTTPS 部署构建产物；本地开发可使用浏览器认可的 localhost 安全上下文。
-2. 登录账号 A，在 Settings → Notifications → Background Push Notifications 中启用。浏览器通知权限和 homeserver 注册均成功后，开关才显示启用。
-3. 用另一个账号发送普通消息、贴纸、加密消息和邀请，确认关闭应用后仍有通知。网关提供内容时，普通消息和贴纸显示发送者、房间名及纯文本正文；邀请显示邀请者与房间；加密消息不显示正文。无正文或缺少事件类型时回退到通用提示。点击仍打开账号选择页；自定义 hash 路由、聊天事件跳转尚待验证或实现。
+2. 登录账号 A，在 Settings → Notifications → Background Notifications 中启用。浏览器通知权限和 homeserver 注册均成功后，开关才显示启用。
+3. 用另一个账号发送普通消息、贴纸、加密消息和邀请，确认关闭应用后仍有通知。网关提供内容时，普通消息和贴纸显示发送者、房间名及纯文本正文；邀请显示邀请者与房间；加密消息不显示正文。无正文或缺少事件类型时回退到通用提示。默认点击仍打开账号选择页。要在隔离部署测试精确跳转，按下节开启 `clickRouting`。
 4. 同一浏览器登录账号 B（先测同 homeserver，再测不同 homeserver），分别启用 A 和 B，确认都能接收。仅关闭 A，验证 B 仍接收。账号的 homeserver pusher 被删除，但浏览器订阅不会被取消。
 5. 若同时开启上游 Desktop Notifications，应用运行时可能收到重复通知；本阶段联调可关闭 Desktop Notifications 以单独验证 Web Push。前后台通知去重尚未实现。
+
+## 点击通知：从 Web Push payload 定位（账号，房间，消息）
+
+**状态：已实现，默认关闭，待现网验收。** 仅在隔离部署的 `config.json` 中加上 `pushNotificationDetails.clickRouting: true`（保留网关、应用 ID 和 VAPID 公钥）后测试。本开关控制客户端写入 `recipient` 及使用它跳转，无需修改 Sygnal 配置。移除开关恢复选择页行为，但不会删除已写到旧 pusher 的字段。
+
+对应关系是 **`(recipient, room_id, event_id)`**，其中 `recipient` 就是收件账号的完整 Matrix 用户 ID（MXID，如 `@alice:example.org`）：账号来自接收推送的 pusher，房间和消息来自触发推送的 Matrix 事件。三者不一定都能取得；只在已确认的范围内导航，不用发送者、当前标签页或最近打开的房间补空缺。
+
+### 传输格式 v1：固定收件账号，动态事件坐标
+
+1. **客户端 → homeserver（注册时）：**当前会话调用 `POST /_matrix/client/v3/pushers/set`，保留 `append: true`、`pushkey: p256dh` 以及现有 `data.url`、`endpoint`、`auth`、`events_only: true`。只给 `data` 增加以下 `default_payload`，`recipient` 直接取当前已认证会话的 `userId`。网关因此可见收件 MXID；不额外传设备 ID 或访问凭据，不把 MXID 写入诊断日志：
+
+   ```json
+   {
+     "default_payload": {
+       "moe.krishu.cinny.route": { "v": 1, "recipient": "@alice:example.org" }
+     }
+   }
+   ```
+
+2. **homeserver → Sygnal（每次通知）：**[Matrix Push Gateway API](https://spec.matrix.org/latest/push-gateway-api/#post_matrixpushv1notify) 的 `notification` 提供事件数据，`notification.devices[].data` 来自各自的 pusher。`sender` 是发送者，`user_is_target` 是布尔值，都不是收件账号 ID。多个账号可共用浏览器订阅，故 `endpoint`、`pushkey`、`app_id` 也不能区分它们。
+3. **Sygnal → SW（浏览器解密后）：**[上游 WebpushPushkin 的 `_build_payload`](https://github.com/element-hq/sygnal/blob/main/sygnal/webpushpushkin.py) 先把**本设备**的 `default_payload` 合到顶层，再从通知填入 `room_id`、`event_id`、`type` 等字段；不是把整个 `/notify` 请求发给浏览器。自定义键使用命名空间，避免和标准字段冲突。以下是**预期样例，不是现网抓包**：
+
+   ```json
+   {
+     "moe.krishu.cinny.route": { "v": 1, "recipient": "@alice:example.org" },
+     "room_id": "!garden:example.org",
+     "event_id": "$ev42",
+     "type": "m.room.message",
+     "sender_display_name": "Ada",
+     "room_name": "Garden",
+     "content": { "msgtype": "m.text", "body": "明天见" }
+   }
+   ```
+
+   `room_id` 和 `event_id` 必须是有效的 Matrix 房间 ID 和事件 ID，作为不透明字符串使用，不解析其中的域名来找账号。`type`、`membership`、`content`、显示名和计数都是可选字段，不参与三元组标识。示例的目标就是 `(@alice:example.org, !garden:example.org, $ev42)`。若同一浏览器的 Bob 也收到同一事件，他的三元组只有第一项不同（`@bob:example.org`）。两次投递仍分别归属 A、B，仅在浏览器显示时按下面的规则合并。
+
+### 账号匹配与旧订阅迁移
+
+- `recipient` 标识**账号**，不标识某一次登录，也不是访问授权。不生成 UUID，不维护额外的账号映射表。点击时由页面用完整 MXID 精确匹配现有登录会话的 `userId`（含服务器名，不按昵称匹配）；仅有一个匹配时才自动进入。账号已退出或有多个匹配会话则回到选择页。同一账号退出后重新登录，旧通知仍可定位到该账号，但只能访问新会话有权读取的事件。
+- **原地升级不要求用户重开推送。** 对已确认启用、与当前订阅匹配但缺 `recipient` 的旧 pusher，在原账号下以相同 `app_id` / `pushkey` 更新 `data`，保留其余设置及 `append: true`，不取消订阅、不弹授权。若旧版前台临时移除了 pusher，仅沿用前文的严格恢复条件。更新失败或旧通知没有 `recipient` 时，仍可展示预览，点击回到选择页。
+
+### 同一条消息只显示一条通知
+
+仅合并**有明确收件账号、房间 ID、事件 ID，且最终显示的标题和正文完全一致**的 Web Push。第一份立即显示；后续推送沿用从上述字段生成的 `tag`，更新仍在显示的通知，不再请求提示音。正文末尾只加「N 个账号收到」，不在锁屏显示账号名。正文不同（例如一个账号只有通用提示）、事件 ID 缺失，或浏览器无法用 Web Locks 串行读写时，各自显示。手动划掉后不会保留去重记录，之后收到的推送仍正常显示。
+
+收件账号列表直接保存在通知的 `Notification.data`，不建立账号映射表，也不改 Sygnal 的传输格式。新通知使用本地格式 v2；点击仍兼容以前只有 `recipient` 的 v1 通知：
+
+```json
+{
+  "type": "cinny-web-push",
+  "v": 2,
+  "recipients": ["@alice:example.org", "@bob:example.org"],
+  "roomId": "!garden:example.org",
+  "eventId": "$ev42"
+}
+```
+
+### 从三元组到点击行为
+
+SW 只接受已知版本、格式正确的 `recipient` 和允许的 Matrix 字段；非法 ID 按缺失处理，绝不执行 payload 提供的 URL。预览与路由分开：沿用现有普通消息/贴纸纯文本、邀请提示和加密通用提示；加密事件即使夹带 `content.body` 也不展示。`Notification.data` 只保存上述白名单路由字段（缺失字段省略），不保存原 payload、正文、密文、显示名或凭据。
+
+| 点击时能确认的目标                                | 行为                                                                                                                                                                                                                                                  |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 缺少或无效的 MXID、未知版本或没有匹配的已登录会话 | 回到账号选择页；不拿候选房间/事件去其他账号中试找。                                                                                                                                                                                                   |
+| 多个收件账号仍登录                                | 只展示这些账号供选择，不按活跃账号自动决定；点击选定账号后打开对应消息。                                                                                                                                                                              |
+| 已知账号，仅有计数或无有效房间 ID                 | 打开该账号的通知收件箱，不虚构房间或事件 ID。上游 Sygnal 的 `events_only: true` 通常会过滤没有 `event_id` 的通知，不能依赖这种推送更新角标。                                                                                                          |
+| 已知账号，事件是发给本人的邀请                    | 打开该账号邀请收件箱，按 `room_id` 匹配仍存在的邀请。用账号本地邀请状态核实，不把房间内任意 `membership: invite` 当成本人被邀请。                                                                                                                     |
+| 已知账号及房间，没有有效事件 ID                   | 房间对该账号可访问则打开房间；已退出或不可达则打开该账号收件箱。                                                                                                                                                                                      |
+| 完整三元组（含贴纸、加密事件）                    | 在目标会话加载该房间的事件上下文，用 `useRoomNavigate().navigateRoom(roomId, eventId, { replace: true })` 定位。若同步/解密确认是线程回复，进入该线程并定位回复，仍以回复自身的 `event_id` 为消息键。事件不可达则退到可访问房间，再退到该账号收件箱。 |
+
+单一收件账号的热启动用 `postMessage` 探测窗口，只有当前会话匹配的窗口才收到房间和事件 ID。冷启动或多收件账号点击则在 IndexedDB 暂存目标（有效期 5 分钟），从 SW scope 打开带一次性 `cinny-push` 句柄的应用入口；页面读取后删除记录并移除 URL 中的句柄。URL 不含 MXID、房间 ID 或事件 ID。这个句柄只用于交接一次点击，不是收件人代号，也不需要维护账号映射表。等初始同步界面结束后，在目标会话中核对邀请/加入状态，再定位事件；查询失败或超时走上述回退。最终页面路径交给上游 router/pathUtils，hash 和子目录部署仍需真机回归。这里只合并后台 Web Push 的显示；应用内桌面通知与 Web Push 的去重仍未实现。
+
+### 已完成的本地验证
+
+- 生产构建和 20 项 Web Push 自动测试通过。其中构建后的 SW 模拟测试覆盖同一事件并发合并、不同预览/事件不合并、通知关闭后再次投递，以及点击不擅自选择收件账号。
+- 隔离 Chromium 用模拟会话验证冷启动只列出实际收件账号、选择后进入正确会话、只剩一个收件账号时自动打开。未用系统通知 UI 或真实 Sygnal 验收合并与事件跳转。
+
+### 上线前验证门槛
+
+- 在隔离部署开启 `clickRouting`，用现有 Sygnal、测试账号 A/B 和同一浏览器订阅注册，先查各自的 `/pushers` 确认 `recipient` 等于各自的完整 MXID，再用同一房间、同一事件分别触发两份通知。**必要证据是 SW 实收**各自正确的 MXID 及相同 `room_id` / `event_id`；仅见到注册回包或 `/notify` 日志不算透传成功。同/不同 homeserver 各测一次，记录脱敏结果，不记录完整 payload、订阅地址或密钥。若部署的网关丢弃或错误复用 `recipient`，保持选择页回退，不启用精确跳转。
+- 验证 A/B 同一事件且预览一致时只显示一条，第二份不响铃；预览不一致时各自显示，划掉后重新投递仍显示新通知。点击合并通知时只列实际已登录收件账号；单收件人 A 的旧通知在退出 A 后绝不进入 B。用无 `recipient` 的老推送、未知版本、无效 JSON、缺房间/事件、计数、邀请、加密和线程回复覆盖降级。覆盖前台/关闭应用、多标签页、启动同步、PWA、hash/子目录，以及不重新授权的原地升级。这些是**待验收项**，不属于下面已通过的基础投递联调。
 
 ## 手动联调记录
 
