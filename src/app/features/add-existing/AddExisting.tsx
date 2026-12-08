@@ -286,6 +286,13 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
 
                         const roomName = getRoomName(roomId) ?? 'Unknown';
                         const roomAvatar = getRoomAvatar(roomId);
+                        const parentIds = roomIdToParents.get(roomId);
+                        const parentNames =
+                          parentIds &&
+                          Array.from(
+                            parentIds,
+                            (id) => (ct.spaceRooms.read.has(id) && getRoomName(id)) || id
+                          ).join(', ');
 
                         return (
                           <VirtualTile
@@ -334,12 +341,17 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
                               }
                               after={selectedItem && <Icon size="200" src={Icons.Check} />}
                             >
-                              <Box grow="Yes">
+                              <Box grow="Yes" direction="Column" style={{ minWidth: 0 }}>
                                 <Text truncate size="T400">
                                   {queryHighlighRegex
                                     ? highlightText(queryHighlighRegex, [roomName])
                                     : roomName}
                                 </Text>
+                                {parentNames && (
+                                  <Text truncate size="T200" priority="300" title={parentNames}>
+                                    {parentNames}
+                                  </Text>
+                                )}
                               </Box>
                             </MenuItem>
                           </VirtualTile>
