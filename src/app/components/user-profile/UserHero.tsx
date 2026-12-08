@@ -29,7 +29,7 @@ import { UserAvatar } from '../user-avatar';
 import colorMXID from '../../../util/colorMXID';
 import { getMxIdLocalPart } from '../../utils/matrix';
 import { BreakWord, HoverUnderline, LineClamp3, PreWrap } from '../../styles/Text.css';
-import { UserPresence } from '../../hooks/useUserPresence';
+import { UserPresence } from '../../../client/presence';
 import { AvatarPresence, PresenceBadge } from '../presence';
 import { ImageViewer } from '../image-viewer';
 import { stopPropagation } from '../../utils/keyboard';
@@ -96,7 +96,11 @@ export function UserHeroAvatar({ userId, avatarUrl, presence }: UserHeroAvatarPr
     <div className={css.UserHeroAvatarContainer}>
       <AvatarPresence
         className={css.UserAvatarContainer}
-        badge={presence && <PresenceBadge presence={presence.presence} />}
+        badge={
+          presence && (
+            <PresenceBadge presence={presence.presence} lastActiveTs={presence.lastActiveTs} />
+          )
+        }
       >
         <Avatar
           as={avatarUrl ? 'button' : 'div'}

@@ -12,12 +12,14 @@ import { parseMatrixResp, printMatrixError } from 'neurone/lib/matrix-request';
 import { getLatestEventSyncFilter } from './filter';
 import { writeJoinRoomLatestEvent } from './syncWriter/utils';
 import { ClientContext } from './context';
+import { getSyncPresence } from './presence';
 
 export const syncLatestEvent = async (ct: ClientContext, since?: string) => {
   const resp = await ct.requestAuthJSON(
     getSync({
       searchParams: {
         filter: JSON.stringify(getLatestEventSyncFilter()),
+        set_presence: getSyncPresence(document.hasFocus()),
         since,
       },
     })

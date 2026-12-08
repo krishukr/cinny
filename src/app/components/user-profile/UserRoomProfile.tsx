@@ -27,7 +27,7 @@ import {
   usePowerLevelsState,
 } from '../../hooks/usePowerLevels';
 import { useRoom } from '../../hooks/useRoom';
-import { useUserPresence } from '../../hooks/useUserPresence';
+import { useUserProfilePresence } from '../../hooks/useUserPresence';
 import {
   ActivityChip,
   IgnoredUserAlert,
@@ -96,7 +96,7 @@ export function UserRoomProfile({ userId }: UserRoomProfileProps) {
     ? mxcToHttp(ct.session.baseUrl, avatarMxc, useAuthentication).url()
     : undefined;
 
-  const presence = useUserPresence(userId);
+  const presence = useUserProfilePresence(userId);
   const profile = useUserProfile(userId);
 
   const bannerUrl = profile?.bannerUrl
@@ -122,11 +122,7 @@ export function UserRoomProfile({ userId }: UserRoomProfileProps) {
               bannerUrl={bannerUrl}
               hasStatus={!!presence?.status}
             />
-            <UserHeroAvatar
-              userId={userId}
-              avatarUrl={avatarUrl}
-              presence={presence && presence.lastActiveTs !== 0 ? presence : undefined}
-            />
+            <UserHeroAvatar userId={userId} avatarUrl={avatarUrl} presence={presence} />
           </UserHero>
           <Box direction="Column" gap="500" style={{ padding: config.space.S400 }}>
             <Box direction="Column" gap="400">

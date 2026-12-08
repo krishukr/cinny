@@ -535,7 +535,8 @@ export const writeLeaveRoomState = async (
 
 export const writePresence = async (
   ct: ClientContext,
-  events: PresenceEvent<StatusContent>[]
+  events: PresenceEvent<StatusContent>[],
+  receivedAt: number
 ): Promise<void> => {
   if (events.length > 0) {
     const presenceObjects: PresenceObject[] = events.map((event) => {
@@ -543,6 +544,7 @@ export const writePresence = async (
         id: event.sender,
         presence: event.content.presence,
         content: event.content,
+        receivedAt,
       };
 
       return obj;

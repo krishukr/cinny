@@ -8,35 +8,53 @@ Please see LICENSE file in root of repository for full details.
 */
 
 import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { getStatus, GetStatusOK } from 'neurone/lib/api/matrix/client/v3/presence';
 import { Presence } from 'neurone/lib/api/types';
+import { parseMatrixResp } from 'neurone/lib/matrix-request';
 import { useClient } from './useClient';
 import { useObservableValuePromise } from './useObservableValue';
-import { PresenceObject } from '../../client/storage/collections';
+import { readUserPresence, UserPresence } from '../../client/presence';
 
-export type UserPresence = {
-  presence: Presence;
-  status?: string;
-  active: boolean;
-  lastActiveTs?: number;
-};
-
-const getUserPresence = (user: PresenceObject): UserPresence => ({
-  presence: user.presence ?? 'offline',
-  status: user.content.status_msg ?? undefined,
-  active: user.content.currently_active ?? false,
-  lastActiveTs: user.content.last_active_ago,
-});
-
-export const useUserPresence = (userId: string): UserPresence | undefined => {
+const useStoredPresence = (userId: string) => {
   const ct = useClient();
   const presencePromise = useMemo(
     () => ct.storage.presence.observableRead.get(userId),
     [ct, userId]
   );
-  const presenceResult = useObservableValuePromise(presencePromise);
-  const presenceObj = presenceResult.value;
+  return useObservableValuePromise(presencePromise);
+};
 
-  return presenceObj ? getUserPresence(presenceObj) : undefined;
+export const useUserPresence = (userId: string): UserPresence | undefined => {
+  const { value } = useStoredPresence(userId);
+  return readUserPresence(value?.content, value?.receivedAt);
+};
+
+// Only fetch on the profile card, not for every entry in a room's member list.
+export const useUserProfilePresence = (userId: string): UserPresence | undefined => {
+  const { session, requestAuthJSON } = useClient();
+  const { value, pending } = useStoredPresence(userId);
+  const local = readUserPresence(value?.content, value?.receivedAt);
+  // Older cached events store an elapsed age without a timestamp to anchor it to.
+  const needsLookup = !local || value?.receivedAt === undefined;
+  const { data } = useQuery({
+    queryKey: ['presence', session.baseUrl, session.userId, session.deviceId, userId],
+    enabled: !pending && needsLookup,
+    queryFn: async ({ signal }) => {
+      const response = await requestAuthJSON(getStatus({ pathParams: { userId } }), signal);
+      // Presence can be disabled or not visible to this account.
+      if (!response.ok) return null;
+      const receivedAt = Date.now();
+      const [, status] = await parseMatrixResp<GetStatusOK>(response);
+      return readUserPresence(status, receivedAt) ?? null;
+    },
+    retry: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  return needsLookup ? data ?? local : local;
 };
 
 export const usePresenceLabel = (): Record<Presence, string> =>

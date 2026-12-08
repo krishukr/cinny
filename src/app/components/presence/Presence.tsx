@@ -23,6 +23,8 @@ import React, { ReactNode, useId } from 'react';
 import { Presence } from 'neurone/lib/api/types';
 import * as css from './styles.css';
 import { usePresenceLabel } from '../../hooks/useUserPresence';
+import { useSetting } from '../../state/hooks/settings';
+import { Time } from '../message/Time';
 
 const PresenceToColor: Record<Presence, MainColor> = {
   online: 'Success',
@@ -30,11 +32,24 @@ const PresenceToColor: Record<Presence, MainColor> = {
   offline: 'Secondary',
 };
 
+function LastSeen({ ts }: { ts: number }) {
+  const [hour24Clock] = useSetting('hour24Clock');
+  const [dateFormatString] = useSetting('dateFormatString');
+
+  return (
+    <Box alignItems="Baseline" gap="100" wrap="Wrap">
+      <Text size="T200">Last seen</Text>
+      <Time ts={ts} hour24Clock={hour24Clock} dateFormatString={dateFormatString} />
+    </Box>
+  );
+}
+
 type PresenceBadgeProps = {
   presence: Presence;
+  lastActiveTs?: number;
   size?: '200' | '300' | '400' | '500';
 };
-export function PresenceBadge({ presence, size }: PresenceBadgeProps) {
+export function PresenceBadge({ presence, lastActiveTs, size }: PresenceBadgeProps) {
   const label = usePresenceLabel();
   const badgeLabelId = useId();
 
@@ -46,8 +61,9 @@ export function PresenceBadge({ presence, size }: PresenceBadgeProps) {
       delay={200}
       tooltip={
         <Tooltip id={badgeLabelId}>
-          <Box style={{ maxWidth: toRem(250) }} alignItems="Baseline" gap="100">
+          <Box style={{ maxWidth: toRem(250) }} alignItems="Baseline" gap="100" wrap="Wrap">
             <Text size="L400">{label[presence]}</Text>
+            {presence !== 'online' && lastActiveTs !== undefined && <LastSeen ts={lastActiveTs} />}
           </Box>
         </Tooltip>
       }

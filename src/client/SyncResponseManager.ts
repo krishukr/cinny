@@ -75,8 +75,9 @@ export class SyncResponseManager implements Disposable {
 
     // TODO: make it error safe or we can miss saving since token.
     // resulting in staled sync loop
+    const receivedAt = Date.now();
     await this.beforeWrite(response);
-    await writeSync(this.ct, response);
+    await writeSync(this.ct, response, receivedAt);
     await this.afterWrite(response.next_batch);
   }
 

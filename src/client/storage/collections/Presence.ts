@@ -31,6 +31,7 @@ export type PresenceObject = Entry<
     id: string;
     presence: Presence;
     content: StatusContent;
+    receivedAt?: number;
   }
 >;
 

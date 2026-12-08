@@ -17,6 +17,7 @@ import { getSync, GetSyncOK } from 'neurone/lib/api/matrix/client/v3/sync';
 import { ObservableValue } from 'neurone/lib/utils/observable';
 import { ProgressCallback, responseProgress } from './responseProgress';
 import { getInitialSyncFilter, getSyncFilter } from './filter';
+import { getSyncPresence } from './presence';
 
 type SyncError = Error | MatrixError;
 
@@ -48,6 +49,8 @@ export const createSync = (request: MatrixRequest): [ObservableValue<SyncValue>,
           filter: since ? syncFilter : initialSyncFilter,
           full_state: false,
           timeout: 30000,
+          // Report focus on the next sync without overwriting the user's status message.
+          set_presence: getSyncPresence(document.hasFocus()),
           since,
         },
       }),
