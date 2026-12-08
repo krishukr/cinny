@@ -13,6 +13,8 @@ export const ua = () => UAParser(window.navigator.userAgent);
 
 export const isMacOS = () => ua().os.name === 'Mac OS';
 
+export const isMobilePhone = () => ua().device.type === 'mobile';
+
 export const mobileOrTablet = (): boolean => {
   const userAgent = ua();
   const { os, device } = userAgent;

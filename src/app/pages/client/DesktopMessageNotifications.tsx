@@ -39,6 +39,7 @@ import { useSetting } from '../../state/hooks/settings';
 import { roomToNotificationsAtom } from '../../state/room/roomToNotifications';
 import { notificationPermission, tryNotify } from '../../utils/dom';
 import { getMxIdLocalPart } from '../../utils/matrix';
+import { isMobilePhone } from '../../utils/user-agent';
 import { getInboxNotificationsPath } from '../pathUtils';
 
 export function DesktopMessageNotifications({
@@ -56,7 +57,8 @@ export function DesktopMessageNotifications({
   const inboxSelected = useInboxNotificationsSelected();
   const { play } = useSound(NotificationSound);
   const [showNotifications] = useSetting('showNotifications');
-  const [notificationSound] = useSetting('isNotificationSounds');
+  const [soundEnabled] = useSetting('isNotificationSounds');
+  const notificationSound = soundEnabled && !isMobilePhone();
 
   const current = useAtomValue(roomToNotificationsAtom);
   const previous = useRef(current);

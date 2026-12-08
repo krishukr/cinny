@@ -26,6 +26,7 @@ import { getInboxInvitesPath } from '../pathUtils';
 import InviteSound from '../../../../public/sound/invite.ogg';
 import { DesktopMessageNotifications } from './DesktopMessageNotifications';
 import { useSound } from '../../hooks/useSound';
+import { isMobilePhone } from '../../utils/user-agent';
 import { useClientConfig } from '../../hooks/useClientConfig';
 import { useSession } from '../../hooks/useSessions';
 import { supportsWebPush, useWebPushStatus } from '../../hooks/useWebPush';
@@ -126,7 +127,7 @@ function InviteNotifications({ backgroundOwnsDelivery }: PageNotificationsProps)
           tryNotify(() => notify(invites.length - prevCount));
         }
 
-        if (notificationSound) {
+        if (notificationSound && !isMobilePhone()) {
           play();
         }
       }
