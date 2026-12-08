@@ -20,6 +20,7 @@ enableMapSet();
 import './index.css';
 
 import { trimTrailingSlash } from './app/utils/common';
+import { watchServiceWorkerUpdates } from './app/utils/serviceWorkerUpdate';
 import App from './app/pages/App';
 
 // import i18n (needs to be bundled ;))
@@ -34,11 +35,12 @@ document.documentElement.classList.add(
 
 // Register Service Worker
 if ('serviceWorker' in navigator) {
-  const swUrl =
-    import.meta.env.MODE === 'production'
-      ? `${trimTrailingSlash(import.meta.env.BASE_URL)}/sw.js`
-      : `/dev-sw.js?dev-sw`;
+  const production = import.meta.env.MODE === 'production';
+  const swUrl = production
+    ? `${trimTrailingSlash(import.meta.env.BASE_URL)}/sw.js`
+    : `/dev-sw.js?dev-sw`;
 
+  if (production) watchServiceWorkerUpdates(navigator.serviceWorker, window);
   navigator.serviceWorker.register(swUrl, import.meta.env.DEV ? { type: 'module' } : undefined);
 }
 
