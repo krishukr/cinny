@@ -438,6 +438,21 @@ test('built worker sends previews to the notification UI, not to click data', as
     assert.deepEqual(received, [eventRoute]);
     assert.equal(aliceFocused, true);
     assert.deepEqual(opened, [scope]);
+
+    focused = false;
+    aliceFocused = false;
+    const legacyNotification = {
+      data: { type: 'm.sticker', room_id: room, event_id: eventId, recipient: alice },
+      close: () => {
+        closes += 1;
+      },
+    };
+    events.get('notificationclick')({ notification: legacyNotification, waitUntil });
+    await pending;
+    assert.equal(closes, 3);
+    assert.equal(focused, true, 'without IndexedDB, fall back to the account selector');
+    assert.equal(aliceFocused, false, 'legacy data must never address an account tab directly');
+    assert.deepEqual(received, [eventRoute]);
   } finally {
     delete globalThis.self;
   }

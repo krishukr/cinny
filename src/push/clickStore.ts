@@ -8,9 +8,14 @@ Please see LICENSE file in root of repository for full details.
 */
 
 import { DBSchema, openDB } from 'idb';
-import { isPushClickId, parsePushClickTarget, PUSH_CLICK_TTL, PushClickTarget } from './clickRoute';
+import {
+  isPushClickId,
+  parseStoredNotificationTarget,
+  PUSH_CLICK_TTL,
+  NotificationClickTarget,
+} from './clickRoute';
 
-type ClickIntent = { route: PushClickTarget; expiresAt: number };
+type ClickIntent = { route: NotificationClickTarget; expiresAt: number };
 interface ClickDB extends DBSchema {
   clicks: {
     key: [scope: string, id: string];
@@ -43,7 +48,10 @@ async function tryClickDB<T>(operation: () => Promise<T>): Promise<T | undefined
   }
 }
 
-export function savePushClick(scope: string, route: PushClickTarget): Promise<string | undefined> {
+export function savePushClick(
+  scope: string,
+  route: NotificationClickTarget
+): Promise<string | undefined> {
   return tryClickDB(async () => {
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
       n.toString(16).padStart(2, '0')
@@ -66,7 +74,10 @@ export function savePushClick(scope: string, route: PushClickTarget): Promise<st
   });
 }
 
-export function takePushClick(scope: string, id: string): Promise<PushClickTarget | undefined> {
+export function takePushClick(
+  scope: string,
+  id: string
+): Promise<NotificationClickTarget | undefined> {
   if (!isPushClickId(id)) return Promise.resolve(undefined);
   return tryClickDB(async () => {
     const db = await openClickDB();
@@ -77,7 +88,7 @@ export function takePushClick(scope: string, id: string): Promise<PushClickTarge
       await tx.store.delete(key);
       await tx.done;
       return intent && intent.expiresAt > Date.now()
-        ? parsePushClickTarget(intent.route)
+        ? parseStoredNotificationTarget(intent.route)
         : undefined;
     } finally {
       db.close();

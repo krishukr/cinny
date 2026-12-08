@@ -26,6 +26,16 @@ export type PushClickTarget = {
   eventId?: string;
 };
 
+export type LegacyNotificationTarget = {
+  kind: 'legacy-notification';
+  roomId: string;
+  eventId?: string;
+};
+
+export type NotificationClickTarget = PushClickTarget | LegacyNotificationTarget;
+// Include the room segment so this outranks the generic space/room/event route.
+export const LEGACY_NOTIFICATION_PATH = '/to/:roomId/*';
+
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -42,6 +52,56 @@ const parseEventCoordinates = (roomId: unknown, eventId: unknown) => {
   const event = room && matrixId(eventId, /^\$[^\s\p{Cc}]+$/u);
   return { ...(room && { roomId: room }), ...(event && { eventId: event }) };
 };
+
+function legacyTarget(room: unknown, event: unknown): LegacyNotificationTarget | undefined {
+  const { roomId, eventId } = parseEventCoordinates(room, event);
+  if (!roomId || (event !== undefined && !eventId)) return undefined;
+  return { kind: 'legacy-notification', roomId, ...(eventId && { eventId }) };
+}
+
+export function parseLegacyNotificationPath(
+  pathname: string
+): LegacyNotificationTarget | undefined {
+  const match = /^\/to\/([^/]+)(?:\/(.*))?$/.exec(pathname);
+  if (!match) return undefined;
+  // Old clients interpolated event IDs directly, including slashes in older IDs.
+  try {
+    return legacyTarget(
+      decodeURIComponent(match[1]),
+      match[2] ? decodeURIComponent(match[2]) : undefined
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+export function normalizeLegacyHashEntry(
+  url: URL,
+  scopePath: string,
+  basename: string
+): URL | undefined {
+  if (url.hash || !scopePath.endsWith('/') || !url.pathname.startsWith(scopePath)) return undefined;
+  const target = parseLegacyNotificationPath(`/${url.pathname.slice(scopePath.length)}`);
+  if (!target) return undefined;
+  const event = target.eventId ? `/${encodeURIComponent(target.eventId)}` : '';
+  const normalized = new URL(url);
+  normalized.pathname = scopePath;
+  normalized.hash = `/${basename ? `${basename}/` : ''}to/${encodeURIComponent(
+    target.roomId
+  )}${event}`;
+  return normalized;
+}
+
+export function isLegacyMessageNotification(value: unknown): boolean {
+  const { type } = record(value);
+  return type === 'm.room.message' || type === 'm.room.encrypted' || type === 'm.sticker';
+}
+
+export function readLegacyNotificationTarget(value: unknown): LegacyNotificationTarget | undefined {
+  if (!isLegacyMessageNotification(value)) return undefined;
+  const { room_id: roomId, event_id: eventId } = record(value);
+  return legacyTarget(roomId, eventId);
+}
 
 export function parsePushRoute(value: unknown): PushRoute | undefined {
   const { v, recipient, roomId, eventId } = record(value);
@@ -81,6 +141,13 @@ export function parsePushClickTarget(value: unknown): PushClickTarget | undefine
   return { v, recipients: valid, ...coordinates };
 }
 
+export function parseStoredNotificationTarget(value: unknown): NotificationClickTarget | undefined {
+  const { kind, roomId, eventId } = record(value);
+  return kind === 'legacy-notification'
+    ? legacyTarget(roomId, eventId)
+    : parsePushClickTarget(value);
+}
+
 export function matchPushRecipient<T extends { userId: string }>(
   sessions: readonly T[],
   recipient: string
@@ -94,6 +161,29 @@ export function matchPushRecipients<T extends { userId: string }>(
   target: PushClickTarget
 ): T[] {
   return target.recipients.flatMap((userId) => matchPushRecipient(sessions, userId) ?? []);
+}
+
+export function getNotificationChoiceAccounts<T extends { userId: string }>(
+  sessions: readonly T[],
+  target: NotificationClickTarget,
+  routingEnabled: boolean
+): T[] {
+  if ('kind' in target) {
+    return sessions.filter(
+      ({ userId }) => !!parseRecipient(userId) && !!matchPushRecipient(sessions, userId)
+    );
+  }
+  return routingEnabled ? matchPushRecipients(sessions, target) : [];
+}
+
+export function getAutomaticNotificationRecipient(
+  accounts: readonly { userId: string }[],
+  target: NotificationClickTarget | undefined,
+  sessionCount: number
+): string | undefined {
+  if (!target || accounts.length !== 1) return undefined;
+  // Legacy links have no recipient. Only skip the picker for a truly single-account browser.
+  return 'kind' in target && sessionCount !== 1 ? undefined : accounts[0].userId;
 }
 
 export const isPushClickId = (id: string | null): id is string => !!id && /^[0-9a-f]{32}$/.test(id);

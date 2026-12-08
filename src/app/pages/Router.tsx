@@ -68,7 +68,8 @@ import { CreateSpaceModalRenderer } from '../features/create-space';
 import { SearchModalRenderer } from '../features/search';
 import { CallStatusRenderer } from '../features/call-status';
 import { CallEmbedProvider } from '../components/CallEmbedProvider';
-import { AccountSelector, ClientAccountSelector } from './AccountSelector';
+import { AccountSelector, ClientAccountSelector, LegacyNotificationEntry } from './AccountSelector';
+import { LEGACY_NOTIFICATION_PATH, normalizeLegacyHashEntry } from '../../push/clickRoute';
 import { WebPushClickNavigation } from './client/WebPushClickNavigation';
 import { trimSlash } from '../utils/common';
 
@@ -79,6 +80,7 @@ export const createRouter = (clientConfig: ClientConfig, screenSize: ScreenSize)
   const routes = createRoutesFromElements(
     <Route>
       <Route index element={<AccountSelector />} />
+      <Route path={LEGACY_NOTIFICATION_PATH} caseSensitive element={<LegacyNotificationEntry />} />
       <Route element={<AuthRoot />}>
         <Route path={LOGIN_PATH} element={<Login />} />
         <Route path={REGISTER_PATH} element={<Register />} />
@@ -270,9 +272,13 @@ export const createRouter = (clientConfig: ClientConfig, screenSize: ScreenSize)
   if (hashRouter?.enabled) {
     const url = new URL(window.location.href);
     const scopePath = new URL(import.meta.env.BASE_URL, url.origin).pathname;
-    if (!url.hash && url.pathname === scopePath) {
+    const basename = trimSlash(hashRouter.basename ?? '');
+    const legacyEntry = normalizeLegacyHashEntry(url, scopePath, basename);
+    if (legacyEntry) {
+      // The old worker opened a physical /to link, even for hash deployments.
+      window.history.replaceState(window.history.state, '', legacyEntry);
+    } else if (!url.hash && url.pathname === scopePath) {
       // A notification opens the physical app entry before the worker knows the hash basename.
-      const basename = trimSlash(hashRouter.basename ?? '');
       url.hash = basename ? `/${basename}/` : '/';
       window.history.replaceState(window.history.state, '', url);
     }

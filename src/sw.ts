@@ -12,10 +12,12 @@ Please see LICENSE file in root of repository for full details.
 import { getWebPushNotification, WEB_PUSH_NOTIFICATION } from './push/webPush';
 import {
   getPushClickUrl,
+  isLegacyMessageNotification,
+  NotificationClickTarget,
   parsePushClickTarget,
   PUSH_CLICK_MESSAGE,
-  PushClickTarget,
   PushRoute,
+  readLegacyNotificationTarget,
   readPushPayloadRoute,
   toPushClickTarget,
 } from './push/clickRoute';
@@ -275,11 +277,11 @@ function offerPushClick(client: WindowClient, route: PushRoute, probe: boolean):
   );
 }
 
-async function openPushClick(click: PushClickTarget | undefined): Promise<void> {
+async function openPushClick(click: NotificationClickTarget | undefined): Promise<void> {
   const { scope } = self.registration;
   const windows = await self.clients.matchAll({ type: 'window' });
   if (click) {
-    if (click.recipients.length === 1) {
+    if ('recipients' in click && click.recipients.length === 1) {
       const { roomId, eventId } = click;
       const route: PushRoute = { v: 1, recipient: click.recipients[0], roomId, eventId };
       const matches = await Promise.all(
@@ -291,7 +293,7 @@ async function openPushClick(click: PushClickTarget | undefined): Promise<void> 
         return;
       }
     }
-    // With multiple recipients, let the page check its full session list before choosing one.
+    // With multiple or unknown recipients, let the page check its session list first.
     const id = await savePushClick(scope, click);
     if (id) {
       const opened = await self.clients.openWindow(getPushClickUrl(scope, id)).catch(() => null);
@@ -305,7 +307,10 @@ async function openPushClick(click: PushClickTarget | undefined): Promise<void> 
 
 self.addEventListener('notificationclick', (event: NotificationEvent) => {
   const { data } = event.notification;
-  if (data?.type !== WEB_PUSH_NOTIFICATION) return;
+  const current = data?.type === WEB_PUSH_NOTIFICATION;
+  if (!current && !isLegacyMessageNotification(data)) return;
   event.notification.close();
-  event.waitUntil(openPushClick(parsePushClickTarget(data)));
+  event.waitUntil(
+    openPushClick(current ? parsePushClickTarget(data) : readLegacyNotificationTarget(data))
+  );
 });

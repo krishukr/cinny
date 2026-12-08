@@ -11,14 +11,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { atom, useStore } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import {
+  getAutomaticNotificationRecipient,
+  getNotificationChoiceAccounts,
   isPushClickId,
+  LegacyNotificationTarget,
   matchPushRecipient,
-  matchPushRecipients,
+  NotificationClickTarget,
   parsePushRoute,
   PUSH_CLICK_MESSAGE,
   PUSH_CLICK_PARAM,
   PUSH_CLICK_TTL,
-  PushClickTarget,
   PushRoute,
 } from '../../push/clickRoute';
 import { takePushClick } from '../../push/clickStore';
@@ -32,24 +34,30 @@ export const pendingWebPushClickAtom = atom<{ route: PushRoute; expiresAt: numbe
   undefined
 );
 
-export function useColdWebPushClick(sessions: readonly Session[]) {
+export function useColdWebPushClick(
+  sessions: readonly Session[],
+  legacy?: LegacyNotificationTarget
+) {
   const { pushNotificationDetails } = useClientConfig();
   const enabled = parseWebPushConfig(pushNotificationDetails)?.clickRouting === true;
   const store = useStore();
   const navigate = useNavigate();
-  const [choice, setChoice] = useState<{ target: PushClickTarget; expiresAt: number }>();
-  const accounts = enabled && choice ? matchPushRecipients(sessions, choice.target) : [];
+  const [choice, setChoice] = useState<
+    { target: NotificationClickTarget; expiresAt: number } | undefined
+  >(() => (legacy ? { target: legacy, expiresAt: Date.now() + PUSH_CLICK_TTL } : undefined));
+  const accounts = choice ? getNotificationChoiceAccounts(sessions, choice.target, enabled) : [];
 
   const select = useCallback(
-    (userId: string) => {
+    (userId: string, automatic = false) => {
+      if (!choice || choice.expiresAt <= Date.now()) return;
+      const signedIn = store.get(sessionsAtom);
+      const eligible = getNotificationChoiceAccounts(signedIn, choice.target, enabled);
       if (
-        !enabled ||
-        !choice ||
-        choice.expiresAt <= Date.now() ||
-        !choice.target.recipients.includes(userId)
+        automatic &&
+        getAutomaticNotificationRecipient(eligible, choice.target, signedIn.length) !== userId
       )
         return;
-      const session = matchPushRecipient(store.get(sessionsAtom), userId);
+      const session = matchPushRecipient(eligible, userId);
       if (!session) return;
       const { roomId, eventId } = choice.target;
       const route: PushRoute = { v: 1, recipient: session.userId, roomId, eventId };
@@ -69,7 +77,7 @@ export function useColdWebPushClick(sessions: readonly Session[]) {
     // Strip the one-time handle even if the account or stored intent is missing.
     url.searchParams.delete(PUSH_CLICK_PARAM);
     window.history.replaceState(window.history.state, '', url);
-    if (!enabled || !isPushClickId(id)) return undefined;
+    if (legacy || !isPushClickId(id)) return undefined;
 
     let cancelled = false;
     const scope = new URL(import.meta.env.BASE_URL, url.origin).href;
@@ -80,12 +88,12 @@ export function useColdWebPushClick(sessions: readonly Session[]) {
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [legacy]);
 
-  const onlyAccount = accounts.length === 1 ? accounts[0].userId : undefined;
+  const onlyAccount = getAutomaticNotificationRecipient(accounts, choice?.target, sessions.length);
   const hasAccounts = accounts.length > 0;
   useEffect(() => {
-    if (onlyAccount) select(onlyAccount);
+    if (onlyAccount) select(onlyAccount, true);
     else if (!hasAccounts) setChoice(undefined);
   }, [choice, hasAccounts, onlyAccount, select]);
 
@@ -98,7 +106,9 @@ export function useColdWebPushClick(sessions: readonly Session[]) {
     return () => clearTimeout(timer);
   }, [choice]);
 
-  return hasAccounts ? { accounts, select, cancel: () => setChoice(undefined) } : undefined;
+  return hasAccounts && choice
+    ? { accounts, select, legacy: 'kind' in choice.target, cancel: () => setChoice(undefined) }
+    : undefined;
 }
 
 export function useWarmWebPushClick(userId: string | undefined) {

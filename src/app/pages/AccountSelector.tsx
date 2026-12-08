@@ -9,7 +9,7 @@ Please see LICENSE file in root of repository for full details.
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Avatar, Badge, Box, Button, config, Icon, Icons, Text } from 'folds';
-import { Link, Navigate, Outlet, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAtom, useAtomValue } from 'jotai';
 import { AuthLayout, AuthLogo } from '../components/auth-layout';
 import { SequenceCard } from '../components/sequence-card';
@@ -20,6 +20,7 @@ import {
   getLoginPath,
   getOriginBaseUrl,
   getRegisterPath,
+  getRootPath,
 } from './pathUtils';
 import { getMxIdLocalPart, getMxIdServer } from '../utils/matrix';
 import { UserAvatar } from '../components/user-avatar';
@@ -42,6 +43,7 @@ import { useDocumentVisibilityChange } from '../hooks/useDocumentVisibilityChang
 import { useDocumentFocusChange } from '../hooks/useDocumentFocusChange';
 import { useSingleSessionTab } from '../hooks/useSingleSessionTab';
 import { useColdWebPushClick, useWarmWebPushClick } from '../hooks/useWebPushClick';
+import { LegacyNotificationTarget, parseLegacyNotificationPath } from '../../push/clickRoute';
 
 function AccountCard({
   session,
@@ -136,17 +138,25 @@ function AccountCard({
   );
 }
 
-export function AccountSelector() {
+export function AccountSelector({ legacy }: { legacy?: LegacyNotificationTarget }) {
   useUnauthThemeManager();
   const navigate = useNavigate();
 
   const sessions = useSessions();
-  const pushChoice = useColdWebPushClick(sessions);
+  const pushChoice = useColdWebPushClick(sessions, legacy);
   useSessionRequest(sessions);
 
   if (sessions.length === 0) {
     return <Navigate to={getLoginPath()} replace />;
   }
+
+  const choiceDescription = pushChoice?.legacy
+    ? 'Choose an account to open this notification.'
+    : 'Choose an account that received this notification.';
+  const cancelChoice = () => {
+    pushChoice?.cancel();
+    if (legacy) navigate(getRootPath(), { replace: true });
+  };
 
   return (
     <AuthLayout>
@@ -159,9 +169,7 @@ export function AccountSelector() {
               {pushChoice ? 'Open Notification' : 'Welcome to Cinny'}
             </Text>
             <Text size="T300" priority="400" align="Center">
-              {pushChoice
-                ? 'Choose an account that received this notification.'
-                : 'Choose an account to continue.'}
+              {pushChoice ? choiceDescription : 'Choose an account to continue.'}
             </Text>
           </Box>
         </Box>
@@ -175,7 +183,7 @@ export function AccountSelector() {
           ))}
         </Box>
         {pushChoice ? (
-          <Button variant="Secondary" onClick={pushChoice.cancel}>
+          <Button variant="Secondary" onClick={cancelChoice}>
             <Text size="B400">Show All Accounts</Text>
           </Button>
         ) : (
@@ -203,6 +211,13 @@ export function AccountSelector() {
       </Box>
     </AuthLayout>
   );
+}
+
+export function LegacyNotificationEntry() {
+  const { pathname } = useLocation();
+  const legacy = useMemo(() => parseLegacyNotificationPath(pathname), [pathname]);
+  if (!legacy) return <Navigate to={getRootPath()} replace />;
+  return <AccountSelector key={pathname} legacy={legacy} />;
 }
 
 export function ClientAccountSelector() {
