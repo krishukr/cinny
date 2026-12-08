@@ -23,3 +23,10 @@
 - [`.github/pull.yml`](.github/pull.yml) 配置从 `cinnyapp:dev` 同步到 fork 的 `dev`。Fork 移除了部分上游 CI 工作流，包括 PR 构建和部署、CLA、PR 标题检查及生产部署；不要在无意中恢复这些工作流。
 - 当前 fork 基于使用 `matrix-js-sdk` 的 4.12.x。同步到使用 `neurone` 且支持多账号的上游 5.x 时，重点验证推送订阅与账号的对应关系、通知点击后的路由以及时间线事件定位；不要只以消除合并冲突为准。
 - 查看 fork 从共同祖先以来的改动：`git diff upstream/dev...HEAD`；比较双方当前文件树：`git diff upstream/dev HEAD`。后者也包含上游后续改动，不能全算作 fork 特性。
+
+## 发布与回退规则
+
+- 发版前必须通过 `npm ci`、`npm run typecheck`、`npm run lint` 和 `npm run build`。构建通过不能替代类型检查。
+- 涉及 Web Push 的发布，先在独立测试域使用测试账号接入现有 Sygnal 网关，验收通过后再小范围发布。
+- 发布前准备可回退的前端产物，优先演练同一版本线的回退。只隐藏 Web Push 设置不会停止已注册的推送；要停止投递，必须清理受影响的 Web Push pusher，并验证结果。
+- 涉及会话、设置等本地数据迁移时，不得假设覆盖部署旧版即可恢复。跨版本降级前须在隔离浏览器配置中验证；不能复用原有状态时，明确重新登录与重新订阅的步骤。
