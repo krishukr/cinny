@@ -15,24 +15,36 @@ import { ClientContext } from './context';
 import { getSyncPresence } from './presence';
 
 export const syncLatestEvent = async (ct: ClientContext, since?: string) => {
-  const resp = await ct.requestAuthJSON(
-    getSync({
-      searchParams: {
-        filter: JSON.stringify(getLatestEventSyncFilter()),
-        set_presence: getSyncPresence(document.hasFocus()),
-        since,
-      },
-    })
-  );
-  const [error, syncData] = await parseMatrixResp<GetSyncOK>(resp);
-  if (error) {
-    console.error(printMatrixError(error));
-    return;
-  }
-  const { join } = syncData.rooms ?? {};
-  if (join) {
-    const joinRooms = Object.keys(join);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
 
-    await writeJoinRoomLatestEvent(ct, joinRooms, join);
+  try {
+    const resp = await ct.requestAuthJSON(
+      getSync({
+        searchParams: {
+          filter: JSON.stringify(getLatestEventSyncFilter()),
+          set_presence: getSyncPresence(document.hasFocus()),
+          since,
+          timeout: 15000,
+        },
+      }),
+      controller.signal
+    );
+
+    const [error, syncData] = await parseMatrixResp<GetSyncOK>(resp);
+    if (error) {
+      console.error(printMatrixError(error));
+      return;
+    }
+
+    const { join } = syncData.rooms ?? {};
+    if (join) {
+      const joinRooms = Object.keys(join);
+      await writeJoinRoomLatestEvent(ct, joinRooms, join);
+    }
+  } catch (error) {
+    console.error('Latest event sync failed:', error);
+  } finally {
+    clearTimeout(timeoutId);
   }
 };
