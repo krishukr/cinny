@@ -29,6 +29,10 @@ export type ClientConfig = {
   };
 
   hashRouter?: HashRouterConfig;
+
+  features?: {
+    emailNotifications?: boolean;
+  };
 };
 
 const ClientConfigContext = createContext<ClientConfig | null>(null);

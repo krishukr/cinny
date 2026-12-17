@@ -40,5 +40,8 @@
   "hashRouter": {
     "enabled": false,
     "basename": "/"
+  },
+  "features": {
+    "emailNotifications": true
   }
 }
